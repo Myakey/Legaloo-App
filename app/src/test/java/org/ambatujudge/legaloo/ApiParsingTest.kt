@@ -1,5 +1,7 @@
 package org.ambatujudge.legaloo
 
+import org.ambatujudge.legaloo.data.CompleteRequest
+import org.ambatujudge.legaloo.data.CompleteResponse
 import org.ambatujudge.legaloo.data.Course
 import org.ambatujudge.legaloo.data.LessonDto
 import org.ambatujudge.legaloo.data.LevelState
@@ -49,5 +51,71 @@ class ApiParsingTest {
         val quiz = lesson.steps[2].content as StepContent.Quiz
         assertNull(lesson.steps[2].title)
         assertTrue(quiz.options[1].correct)
+    }
+
+    @Test fun parsesDragStep() {
+        val body = """{"courseId":3,"levelId":3,"type":"PRACTICE","title":"Kuis","steps":[
+            {"position":1,"kind":"DRAG","modeLabel":"MODE KUIS","title":null,"mascotMessage":"Tarik!",
+             "content":{"question":"Tarik Rina ke tempat aman!","scene":"CROSSING_STREET",
+               "item":{"id":"rina","label":"Rina","startX":0.2,"startY":0.36},
+               "zones":[{"id":"kiri","x":0.0,"y":0.38,"w":0.39,"h":0.42,"reaction":"CAR_HONK"},
+                        {"id":"zebra","label":"Zebra cross","x":0.4,"y":0.38,"w":0.2,"h":0.42,"correct":true,"reaction":"SAFE_CROSS"}],
+               "feedbackCorrect":"Benar","unknownField":1}}]}"""
+        val drag = json.decodeFromString<LessonDto>(body).toLesson().steps.single().content as StepContent.Drag
+        assertEquals("CROSSING_STREET", drag.scene)
+        assertEquals(0.2f, drag.item.startX)
+        assertEquals(listOf(false, true), drag.zones.map { it.correct })
+        assertTrue(drag.zones[1].contains(0.5f, 0.6f))
+        assertTrue(!drag.zones[0].contains(0.5f, 0.6f))
+        assertEquals("", drag.feedbackWrong)
+    }
+
+
+    @Test fun parsesBackendSpotStep() {
+        val body = """{"courseId":4,"levelId":4,"type":"LESSON","title":"Detektif Jalan Raya","steps":[
+            {"position":2,"kind":"SPOT","modeLabel":"MODE MAIN","title":"Temukan Pelanggarannya","mascotMessage":"Ketuk yang melanggar!",
+             "content":{"instruction":"Temukan 2 pelanggaran!","scene":"STREET",
+               "differences":[{"spot":"RIDER_HELMET","label":"Pengendara motor tanpa helm","explanation":"Wajib helm SNI."},
+                              {"spot":"PHONE_CROSSING","label":"Main HP","explanation":"Lihat kiri kanan."}],
+               "maxMistakes":3,"feedbackCorrect":"Hebat","feedbackWrong":"Belum"}}]}"""
+        val spot = json.decodeFromString<LessonDto>(body).toLesson().steps.single().content as StepContent.Spot
+        assertEquals("STREET", spot.scene)
+        assertEquals(3, spot.maxMistakes)
+        assertEquals(listOf("RIDER_HELMET", "PHONE_CROSSING"), spot.differences.map { it.spot })
+        assertEquals("Wajib helm SNI.", spot.differences[0].explanation)
+    }
+
+    @Test fun skipsStepsTheAppCannotShowInsteadOfCrashing() {
+        val body = """{"courseId":4,"levelId":4,"type":"LESSON","title":"t","steps":[
+            {"position":1,"kind":"READ","content":{"paragraphs":["a"]}},
+            {"position":2,"kind":"SPOT","content":{"scene":"BEACH","differences":[{"spot":"X","label":"x"}]}},
+            {"position":3,"kind":"SPOT","content":{"scene":"STREET","differences":[{"spot":"FLYING_CAR","label":"x"}]}},
+            {"position":4,"kind":"QUIZ","content":{"question":"broken, no options"}}]}"""
+        val lesson = json.decodeFromString<LessonDto>(body).toLesson()
+        assertEquals(1, lesson.steps.size)
+        assertTrue(lesson.steps.single().content is StepContent.Read)
+    }
+
+    @Test fun parsesStarsAndTokens() {
+        val body = """{"course":{"id":1,"number":1,"title":"Hak","progress":0.4,"unitLabel":"K","isCurrent":true,
+              "levels":[{"id":1,"type":"LESSON","state":"COMPLETED","title":"a","stars":3}],
+              "stars":5,"maxStars":15,"judgeUnlocked":false,"judgeStars":0,"judgeMaxStars":9},
+            "progress":{"userName":"Budi","streakCount":7,"minutesStudied":6,"dailyGoalMinutes":10,"week":[],
+              "currentCourseId":1,"currentUnitNumber":2,"totalStars":18,"tokensLeft":7,"tokensMax":7},
+            "stars":2,"bestStars":3}"""
+        val r = json.decodeFromString<CompleteResponse>(body)
+        assertEquals(2, r.stars)
+        assertEquals(3, r.bestStars)
+        assertEquals(3, r.course.levels[0].stars)
+        assertEquals(15, r.course.maxStars)
+        assertEquals(18, r.progress.totalStars)
+        assertEquals(7, r.progress.tokensLeft)
+    }
+
+    @Test fun completeRequestSendsOnlyTheFieldsForItsLevelType() {
+        val lesson = json.encodeToString(CompleteRequest.serializer(), CompleteRequest(minutesSpent = 4, clientId = "id", attempts = 1))
+        assertEquals("""{"minutesSpent":4,"clientId":"id","attempts":1}""", lesson)
+        val practice = json.encodeToString(CompleteRequest.serializer(), CompleteRequest(minutesSpent = 4, clientId = "id", correctCount = 2, hintsUsed = 1))
+        assertEquals("""{"minutesSpent":4,"clientId":"id","correctCount":2,"hintsUsed":1}""", practice)
     }
 }

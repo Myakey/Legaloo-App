@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -94,8 +95,10 @@ fun CourseContentScreen(
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
                 CourseHeader(
-                    unitLabel = course.unitLabel,
+                    unitLabel = course.progressLabel,
                     title = course.title,
+                    stars = course.stars,
+                    maxStars = course.maxStars,
                     modifier = Modifier.padding(start = 19.dp, end = 19.dp, top = 10.dp),
                 )
                 LazyColumn(
@@ -129,24 +132,46 @@ fun CourseContentScreen(
 }
 
 @Composable
-private fun CourseHeader(unitLabel: String, title: String, modifier: Modifier = Modifier) {
+private fun CourseHeader(unitLabel: String, title: String, stars: Int, maxStars: Int, modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxWidth().background(LocalExtraColors.current.primaryEdge, MaterialTheme.shapes.large)) {
-        Column(
+        Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
                 .background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.large)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = unitLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-            Text(text = title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimary)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = unitLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                Text(text = title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimary)
+            }
+            if (maxStars > 0) {
+                Icon(Icons.Filled.Star, contentDescription = null, tint = StarGold, modifier = Modifier.size(22.dp))
+                Text(text = " $stars/$maxStars", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimary)
+            }
         }
     }
 }
 
+private val StarGold = Color(0xFFFAB826)
+
 @Composable
 private fun LevelRow(level: LevelNode, xOffset: Dp, onLockedClick: () -> Unit, onStartClick: () -> Unit) {
-    Box(modifier = Modifier.fillMaxWidth().height(94.dp), contentAlignment = Alignment.TopCenter) {
-        Box(modifier = Modifier.offset(x = xOffset)) {
+    Box(modifier = Modifier.fillMaxWidth().height(110.dp), contentAlignment = Alignment.TopCenter) {
+        Column(modifier = Modifier.offset(x = xOffset), horizontalAlignment = Alignment.CenterHorizontally) {
             LevelNodeView(level = level, onLockedClick = onLockedClick, onStartClick = onStartClick)
+            // Best result so far, kept on the map (stars never go down).
+            if (level.state == LevelState.COMPLETED) {
+                Row(modifier = Modifier.offset(y = 4.dp)) {
+                    for (i in 0 until 3) {
+                        Icon(
+                            Icons.Filled.Star,
+                            contentDescription = if (i == 0) "${level.stars} dari 3 bintang" else null,
+                            tint = if (i < level.stars) StarGold else MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }

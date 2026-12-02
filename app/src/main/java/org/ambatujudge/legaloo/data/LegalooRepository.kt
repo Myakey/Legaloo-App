@@ -31,17 +31,21 @@ object LegalooRepository {
     suspend fun getLesson(courseId: Int, levelId: Int): Lesson =
         ApiClient.get<LessonDto>("/courses/$courseId/levels/$levelId/lesson").toLesson()
 
-    /** Reports a finished level and updates the course map and home screen from the response. */
-    suspend fun completeLevel(courseId: Int, levelId: Int, correct: Boolean, minutesSpent: Int) {
+    /**
+     * Reports a finished level and updates the course map and home screen from the response.
+     * Resending the same [CompleteRequest.clientId] after a failure is applied once by the server.
+     */
+    suspend fun completeLevel(courseId: Int, levelId: Int, request: CompleteRequest): CompleteResponse {
         val result = ApiClient.post<CompleteRequest, CompleteResponse>(
             "/courses/$courseId/levels/$levelId/complete",
-            CompleteRequest(correct, minutesSpent.coerceIn(0, 60)),
+            request.copy(minutesSpent = request.minutesSpent.coerceIn(0, 60)),
         )
         _courses.update { list ->
             if (list.none { it.id == result.course.id }) list + result.course
             else list.map { if (it.id == result.course.id) result.course else it }
         }
         _progress.value = result.progress
+        return result
     }
 
     fun clear() {
@@ -68,12 +72,18 @@ internal data class LessonDto(val courseId: Int, val levelId: Int, val type: Lev
         type = type,
         title = title,
         steps = steps.sortedBy { it.position }.mapNotNull { step ->
-            val content: StepContent = when (step.kind) {
-                "READ" -> ApiClient.json.decodeFromJsonElement(StepContent.Read.serializer(), step.content)
-                "EXAMPLES" -> ApiClient.json.decodeFromJsonElement(StepContent.Examples.serializer(), step.content)
-                "QUIZ" -> ApiClient.json.decodeFromJsonElement(StepContent.Quiz.serializer(), step.content)
-                else -> return@mapNotNull null
-            }
+            // Unknown kinds, content the app can't parse, and SPOT scenes it can't draw are skipped, never a crash.
+            val content: StepContent = runCatching {
+                when (step.kind) {
+                    "READ" -> ApiClient.json.decodeFromJsonElement(StepContent.Read.serializer(), step.content)
+                    "EXAMPLES" -> ApiClient.json.decodeFromJsonElement(StepContent.Examples.serializer(), step.content)
+                    "QUIZ" -> ApiClient.json.decodeFromJsonElement(StepContent.Quiz.serializer(), step.content)
+                    "DRAG" -> ApiClient.json.decodeFromJsonElement(StepContent.Drag.serializer(), step.content)
+                    "SPOT" -> ApiClient.json.decodeFromJsonElement(StepContent.Spot.serializer(), step.content)
+                        .takeIf(SpotScenes::canDraw)
+                    else -> null
+                }
+            }.getOrNull() ?: return@mapNotNull null
             LessonStep(step.modeLabel, step.title, step.mascotMessage, content)
         },
     )

@@ -87,10 +87,31 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
             }
         }
         Spacer(Modifier.height(12.dp))
+        LegalooCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("BINTANG", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(6.dp))
+                    Text("⭐ ${progress.totalStars}", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("TOKEN HAKIM", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(6.dp))
+                    Text("⚖️ ${progress.tokensLeft}/${progress.tokensMax}", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
         LegalooCard(containerColor = MaterialTheme.colorScheme.primary, borderColor = extra.primaryEdge, edgeColor = extra.primaryEdge) {
             Text("LANJUTKAN PELAJARAN", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.secondary)
             Spacer(Modifier.height(8.dp))
-            Text("Unit ${progress.currentUnitNumber} · ${currentCourse?.title ?: "-"}", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimary)
+            // Built from the course's levels; progress.currentUnitNumber is a static admin field on the server.
+            val unitText = when {
+                currentCourse == null -> "Unit ${progress.currentUnitNumber}"
+                currentCourse.activeUnit == null -> "Bab ${currentCourse.number} · Selesai"
+                else -> "Bab ${currentCourse.number} · Unit ${currentCourse.activeUnit}"
+            }
+            Text("$unitText · ${currentCourse?.title ?: "-"}", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimary)
             Spacer(Modifier.height(12.dp))
             LegalooButton(text = "LANJUTKAN", onClick = { onContinueClick(progress.currentCourseId) })
         }

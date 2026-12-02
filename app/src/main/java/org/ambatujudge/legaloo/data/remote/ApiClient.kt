@@ -34,10 +34,18 @@ object ApiClient {
         .build()
 
     suspend inline fun <reified T> get(path: String, auth: Boolean = true): T =
-        json.decodeFromString(execute("GET", path, null, auth))
+        decode(execute("GET", path, null, auth))
 
     suspend inline fun <reified B, reified T> post(path: String, body: B, auth: Boolean = true): T =
-        json.decodeFromString(execute("POST", path, json.encodeToString(body), auth))
+        decode(execute("POST", path, json.encodeToString(body), auth))
+
+    /** A response the app can't read becomes an [ApiException], so screens show an error instead of crashing. */
+    @PublishedApi
+    internal inline fun <reified T> decode(text: String): T = try {
+        json.decodeFromString(text)
+    } catch (e: IllegalArgumentException) { // SerializationException is an IllegalArgumentException
+        throw ApiException(0, "Data dari server tidak bisa dibaca. Coba perbarui aplikasi.")
+    }
 
     /**
      * Runs the request and returns the response body on 2xx. Otherwise throws [ApiException].

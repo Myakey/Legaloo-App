@@ -33,6 +33,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -41,6 +43,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -72,10 +75,21 @@ fun LessonScreen(viewModel: LessonViewModel, onClose: () -> Unit, onFinish: () -
         return
     }
 
+    state.result?.let { result ->
+        BackHandler { viewModel.closeResult() }
+        LessonResultView(result = result, title = lesson.title, onContinue = viewModel::closeResult, modifier = modifier)
+        return
+    }
+
     BackHandler(enabled = state.step > 0) { viewModel.back() }
 
     val step = lesson.steps[state.step]
-    val quiz = state.quiz
+    // Drag & spot steps have no PERIKSA: the game checks them, so the button waits for it to end.
+    val canContinue = when {
+        state.isInteractive -> state.isChecked
+        state.quiz != null -> state.selected >= 0
+        else -> true
+    }
     val progress by animateFloatAsState(targetValue = (state.step + 1) / state.totalSteps.toFloat(), label = "progress")
 
     Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
@@ -87,12 +101,19 @@ fun LessonScreen(viewModel: LessonViewModel, onClose: () -> Unit, onFinish: () -
         }
 
         Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-            StepView(step = step, selected = state.selected, checked = state.isChecked, onSelect = viewModel::select)
+            // Keyed by attempt so COBA LAGI restarts a game from scratch.
+            key(state.step, state.currentAttempt) {
+                StepView(
+                    step = step, selected = state.selected, checked = state.isChecked,
+                    onSelect = viewModel::select, onInteractiveAnswer = viewModel::submitInteractive, onHint = viewModel::hintShown,
+                )
+            }
             Spacer(Modifier.height(16.dp))
             Mascot(
                 message = when {
-                    quiz == null || !state.isChecked -> step.mascotMessage
+                    !state.isQuestion || !state.isChecked -> step.mascotMessage
                     state.selectedIsCorrect -> "Hebat, kamu benar!"
+                    state.mustRetry -> "Tidak apa-apa, ayo coba lagi!"
                     else -> "Tidak apa-apa, coba lagi nanti!"
                 },
             )
@@ -116,14 +137,15 @@ fun LessonScreen(viewModel: LessonViewModel, onClose: () -> Unit, onFinish: () -
             )
             MaterialButton(
                 text = when {
-                    quiz != null && !state.isChecked -> "PERIKSA"
+                    state.quiz != null && !state.isChecked -> "PERIKSA"
+                    state.mustRetry -> "COBA LAGI"
                     !state.isLastStep -> "LANJUT"
                     else -> "SELESAI"
                 },
                 face = MaterialTheme.colorScheme.secondary,
                 edge = LocalExtraColors.current.secondaryEdge,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                enabled = (quiz == null || state.selected >= 0) && !state.isSubmitting,
+                enabled = canContinue && !state.isSubmitting,
                 loading = state.isSubmitting,
                 modifier = Modifier.weight(0.6f),
                 onClick = viewModel::primary,
@@ -145,7 +167,7 @@ private fun CloseRow(onClose: () -> Unit, content: @Composable androidx.compose.
 }
 
 @Composable
-private fun StepView(step: LessonStep, selected: Int, checked: Boolean, onSelect: (Int) -> Unit) {
+private fun StepView(step: LessonStep, selected: Int, checked: Boolean, onSelect: (Int) -> Unit, onInteractiveAnswer: (Int) -> Unit, onHint: () -> Unit) {
     ModeBadge(step.modeLabel)
     Spacer(Modifier.height(12.dp))
     when (val content = step.content) {
@@ -166,6 +188,8 @@ private fun StepView(step: LessonStep, selected: Int, checked: Boolean, onSelect
             }
         }
         is StepContent.Quiz -> StepQuiz(content, selected = selected, checked = checked, onSelect = onSelect)
+        is StepContent.Drag -> DragQuizStep(content, droppedZone = selected, checked = checked, onDrop = onInteractiveAnswer)
+        is StepContent.Spot -> SpotQuizStep(content, foundCount = selected, checked = checked, onFinish = onInteractiveAnswer, onHint = onHint)
     }
 }
 
@@ -316,5 +340,62 @@ private fun MaterialButton(
             if (loading) CircularProgressIndicator(color = contentColor, strokeWidth = 3.dp, modifier = Modifier.size(24.dp))
             else Text(text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp), color = contentColor)
         }
+    }
+}
+
+private val StarGold = Color(0xFFFAB826)
+
+/** Shown after the server accepted the result: this play's stars, then back to the level map. */
+@Composable
+private fun LessonResultView(result: org.ambatujudge.legaloo.viewmodel.LessonResult, title: String, onContinue: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.weight(1f))
+        Text("LEVEL SELESAI!", style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(6.dp))
+        Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(24.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+            for (i in 0 until 3) {
+                val pop = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+                LaunchedEffect(Unit) {
+                    kotlinx.coroutines.delay(250L + i * 220L)
+                    pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.4f, stiffness = 300f))
+                }
+                Icon(
+                    Icons.Filled.Star,
+                    contentDescription = null,
+                    tint = if (i < result.stars) StarGold else MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(if (i == 1) 84.dp else 68.dp)
+                        .graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            when (result.stars) {
+                3 -> "Sempurna! Kamu dapat 3 bintang!"
+                2 -> "Bagus! Kamu dapat 2 bintang."
+                else -> "Kamu dapat ${result.stars} bintang. Coba lagi untuk bintang lebih banyak!"
+            },
+            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center,
+        )
+        if (result.bestStars > result.stars) {
+            Spacer(Modifier.height(6.dp))
+            Text("Rekor terbaikmu tetap ${result.bestStars} bintang.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.weight(1f))
+        Mascot(message = if (result.stars == 3) "Hebat sekali! Pak Singa bangga padamu!" else "Terus berlatih, kamu pasti bisa!")
+        Spacer(Modifier.height(20.dp))
+        MaterialButton(
+            text = "LANJUT",
+            face = MaterialTheme.colorScheme.secondary,
+            edge = LocalExtraColors.current.secondaryEdge,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onContinue,
+        )
     }
 }
