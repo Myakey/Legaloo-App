@@ -179,6 +179,10 @@ private fun StepView(step: LessonStep, selected: Int, checked: Boolean, onSelect
                     Text(paragraph, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 28.sp), color = MaterialTheme.colorScheme.onSurface)
                 }
             }
+            if (content.keyPoints.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                KeyPointsCard(content.keyPoints)
+            }
         }
         is StepContent.Examples -> {
             step.title?.let { StepTitle(it) }
@@ -190,16 +194,13 @@ private fun StepView(step: LessonStep, selected: Int, checked: Boolean, onSelect
         is StepContent.Quiz -> StepQuiz(content, selected = selected, checked = checked, onSelect = onSelect)
         is StepContent.Drag -> DragQuizStep(content, droppedZone = selected, checked = checked, onDrop = onInteractiveAnswer)
         is StepContent.Spot -> SpotQuizStep(content, foundCount = selected, checked = checked, onFinish = onInteractiveAnswer, onHint = onHint)
-        // TODO(Prompt 3): real IMAGE (Coil) and CASE layouts. Plain text for now so the steps aren't blank.
         is StepContent.Image -> {
             step.title?.let { StepTitle(it) }
-            ContentCard { Text(content.caption.ifBlank { content.alt }, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface) }
+            ImageStep(content)
         }
         is StepContent.Case -> {
             step.title?.let { StepTitle(it) }
-            ContentCard {
-                Text((listOf(content.story) + content.analysis + content.solution).filter { it.isNotBlank() }.joinToString("\n\n"), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-            }
+            CaseStep(content)
         }
     }
 }
@@ -260,6 +261,15 @@ private fun DrawScope.drawCrossing(pedestrianGreen: Boolean, showCar: Boolean) {
 
 @Composable
 private fun StepQuiz(quiz: StepContent.Quiz, selected: Int, checked: Boolean, onSelect: (Int) -> Unit) {
+    quiz.imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
+        // Illustrated questions stay answerable if the picture fails: the context is in the question too.
+        LessonImage(url = url, alt = "")
+        Spacer(Modifier.height(14.dp))
+    }
+    quizCategoryLabel(quiz.category)?.let {
+        CategoryBadge(it)
+        Spacer(Modifier.height(8.dp))
+    }
     Text(quiz.question, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
     Spacer(Modifier.height(16.dp))
     quiz.options.forEachIndexed { index, option ->
@@ -289,6 +299,11 @@ private fun StepQuiz(quiz: StepContent.Quiz, selected: Int, checked: Boolean, on
             style = MaterialTheme.typography.titleMedium,
             color = if (correct) CorrectGreen else MaterialTheme.colorScheme.error,
         )
+        // The seed's feedback often repeats the explanation; show it only when it adds something.
+        quiz.explanation?.takeIf { it.isNotBlank() && it !in (if (correct) quiz.feedbackCorrect else quiz.feedbackWrong) }?.let {
+            Spacer(Modifier.height(10.dp))
+            ExplanationCard(it)
+        }
     }
 }
 
@@ -303,7 +318,7 @@ private fun ModeBadge(text: String) {
 }
 
 @Composable
-private fun ContentCard(content: @Composable () -> Unit) {
+internal fun ContentCard(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth()
             .clip(MaterialTheme.shapes.large)
