@@ -12,6 +12,7 @@ import org.ambatujudge.legaloo.data.SessionStore
 import org.ambatujudge.legaloo.ui.screens.CourseContentScreen
 import org.ambatujudge.legaloo.ui.screens.EducationLevelScreen
 import org.ambatujudge.legaloo.ui.screens.ExamResultScreen
+import org.ambatujudge.legaloo.ui.screens.JudgeScreen
 import org.ambatujudge.legaloo.ui.screens.CourseListScreen
 import org.ambatujudge.legaloo.ui.screens.HomeScreen
 import org.ambatujudge.legaloo.ui.screens.LessonScreen
@@ -58,7 +59,11 @@ fun AppNavGraph(navController: NavHostController, courseViewModel: CourseViewMod
                 courseId = id,
                 viewModel = courseViewModel,
                 onStartLesson = { levelId -> navController.navigate(Routes.lesson(id, levelId)) },
+                onOpenJudge = { navController.navigate(Routes.judge(id)) },
             )
+        }
+        composable(route = Routes.JUDGE, arguments = listOf(navArgument(Routes.COURSE_ID_ARG) { type = NavType.IntType })) {
+            JudgeScreen(viewModel = viewModel(), onClose = { navController.popBackStack() })
         }
         composable(
             route = Routes.LESSON,

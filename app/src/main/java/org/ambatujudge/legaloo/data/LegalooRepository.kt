@@ -14,6 +14,9 @@ import org.ambatujudge.legaloo.data.remote.ApiException
  * The server computes level states, so this is refreshed on screen entry rather than cached.
  * All suspend functions throw [org.ambatujudge.legaloo.data.remote.ApiException] on failure.
  */
+/** Longest Judge reasoning the app sends (the server also limits it). */
+const val JUDGE_REASONING_MAX = 500
+
 object LegalooRepository {
     private val _courses = MutableStateFlow<List<Course>>(emptyList())
     val courses: StateFlow<List<Course>> = _courses.asStateFlow()
@@ -71,6 +74,28 @@ object LegalooRepository {
         }
         return result
     }
+
+    /** The Judge cases of a chapter. 404/403 until the chapter is finished. Needs a connection. */
+    suspend fun getJudgeCases(courseId: Int): List<JudgeCase> =
+        ApiClient.get<JudgeCourse>("/courses/$courseId/judge").cases.filter { it.options.size >= 2 && it.correctIndex >= 0 }.sortedBy { it.position }
+
+    /**
+     * Sends a Judge answer. FULL costs 1 token (403 with field "tokens" when none are left); the token count in
+     * [progress] is updated from the response, then courses and progress are refreshed for the new stars (best effort).
+     */
+    suspend fun answerJudge(caseId: Int, request: JudgeAnswerRequest): JudgeAnswerResponse {
+        val body = request.copy(reasoning = request.reasoning?.trim()?.take(JUDGE_REASONING_MAX))
+        val result = ApiClient.post<JudgeAnswerRequest, JudgeAnswerResponse>("/judge/$caseId/answer", body)
+        _progress.update { it?.copy(tokensLeft = result.tokensLeft, tokensMax = result.tokensMax) }
+        try {
+            refreshProgress()
+            refreshCourses()
+        } catch (_: ApiException) { /* the stars show on the next refresh */ }
+        return result
+    }
+
+    /** Token Hakim ran out: show 0 right away, before the next progress refresh. */
+    fun markNoTokens() = _progress.update { it?.copy(tokensLeft = 0) }
 
     private fun applyUpdate(course: Course, progress: UserProgress) {
         _courses.update { list ->

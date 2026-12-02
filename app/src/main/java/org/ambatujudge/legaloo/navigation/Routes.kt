@@ -15,6 +15,7 @@ object Routes {
     const val COURSE_CONTENT = "course_content/{courseId}"
     const val LESSON = "lesson/{courseId}/{levelId}"
     const val EXAM_RESULT = "exam_result/{courseId}/{levelId}"
+    const val JUDGE = "judge/{courseId}"
     val AUTH_ROUTES = setOf(WELCOME, REGISTER, LOGIN)
     /** Routes shown without the bottom bar. */
     val FULL_SCREEN_ROUTES = AUTH_ROUTES + EDUCATION_LEVEL
@@ -24,6 +25,7 @@ object Routes {
     fun courseContent(courseId: Int) = "course_content/$courseId"
     fun lesson(courseId: Int, levelId: Int) = "lesson/$courseId/$levelId"
     fun examResult(courseId: Int, levelId: Int) = "exam_result/$courseId/$levelId"
+    fun judge(courseId: Int) = "judge/$courseId"
 
     const val REMINDER = "reminder"
 }

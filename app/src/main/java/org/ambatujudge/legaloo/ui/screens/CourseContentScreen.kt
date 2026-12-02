@@ -51,6 +51,8 @@ import org.ambatujudge.legaloo.data.LevelType
 import org.ambatujudge.legaloo.data.UnitKind
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.QuestionMark
 import androidx.compose.material.icons.filled.Work
@@ -74,6 +76,7 @@ fun CourseContentScreen(
     courseId: Int,
     viewModel: CourseViewModel,
     onStartLesson: (levelId: Int) -> Unit = {},
+    onOpenJudge: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val courses by viewModel.courses.collectAsState()
@@ -122,6 +125,12 @@ fun CourseContentScreen(
                             onStartClick = { onStartLesson(level.id) },
                         )
                     }
+                    // Judge Mode opens once every level of the chapter is completed (exam passed).
+                    if (course.judgeUnlocked) {
+                        item(key = "judge") {
+                            JudgeCard(stars = course.judgeStars, maxStars = course.judgeMaxStars, onClick = onOpenJudge, modifier = Modifier.padding(horizontal = 19.dp, vertical = 8.dp))
+                        }
+                    }
                 }
             }
         }
@@ -162,6 +171,32 @@ private fun CourseHeader(unitLabel: String, title: String, stars: Int, maxStars:
 }
 
 private val StarGold = Color(0xFFFAB826)
+
+/** "Jadi Hakim" at the end of a finished chapter's map. */
+@Composable
+private fun JudgeCard(stars: Int, maxStars: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val press = rememberPressState(maxDepth = 4.dp)
+    val extra = LocalExtraColors.current
+    val shape = MaterialTheme.shapes.large
+    Box(modifier.fillMaxWidth().background(extra.secondaryEdge, shape).clip(shape).pressClickable(press, onClick)) {
+        Row(
+            Modifier.pressOffset(press).fillMaxWidth().padding(bottom = 4.dp).background(MaterialTheme.colorScheme.secondary, shape).padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text("JADI HAKIM", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondary)
+                Text("Putuskan kasus dan jelaskan alasanmu", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondary)
+            }
+            if (maxStars > 0) {
+                Icon(Icons.Filled.Star, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Text(" $stars/$maxStars", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondary)
+            }
+        }
+    }
+}
 
 /** Snackbar for a locked node. A locked first unit means the whole chapter waits for the previous exam. */
 internal fun lockedMessage(index: Int, level: LevelNode): String =

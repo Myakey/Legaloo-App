@@ -34,6 +34,9 @@ object Stars {
         else -> 0
     }
 
+    /** Judge case played without reasoning (offline or no tokens): right verdict → 1 star, wrong → 0. */
+    fun forJudgeVerdictOnly(verdictCorrect: Boolean): Int = if (verdictCorrect) 1 else 0
+
     /** Using any hint caps a level at 2 stars. */
     private fun capForHints(stars: Int, hintsUsed: Int) = if (hintsUsed > 0) minOf(stars, 2) else stars
 }

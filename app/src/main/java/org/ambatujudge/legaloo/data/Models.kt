@@ -268,3 +268,53 @@ sealed interface StepContent {
     val correct: Boolean,
     val explanation: String? = null,
 )
+
+// ---- Judge Mode ("Jadi Hakim") ----
+
+/** The cases of one chapter. They open once every level of the chapter is completed ([Course.judgeUnlocked]). */
+@Serializable data class JudgeCourse(val courseId: Int, val cases: List<JudgeCase> = emptyList())
+
+/**
+ * A short scenario with 4 possible verdicts. The verdict is graded in the app ([JudgeOption.correct]);
+ * the reasoning is graded by the server against [keyPointCount] hidden key points.
+ */
+@Serializable data class JudgeCase(
+    val id: Int,
+    val position: Int = 0,
+    val title: String,
+    val scenario: String,
+    val options: List<JudgeOption>,
+    /** Why the right verdict is right; shown after the verdict is checked. */
+    val explanation: String = "",
+    val keyPointCount: Int = 0,
+    /** Best stars so far, 0–3 (a verdict-only play gives at most 1). */
+    val bestStars: Int = 0,
+) {
+    val correctIndex: Int get() = options.indexOfFirst { it.correct }
+}
+
+@Serializable data class JudgeOption(val text: String, val correct: Boolean = false)
+
+/** FULL grades the reasoning too and costs 1 Token Hakim. VERDICT_ONLY is free and gives at most 1 star. */
+@Serializable enum class JudgeMode { FULL, VERDICT_ONLY }
+
+@Serializable data class JudgeAnswerRequest(val verdict: Int, val mode: JudgeMode = JudgeMode.FULL, val reasoning: String? = null)
+
+/**
+ * [graded] is false when the reasoning wasn't graded (verdict-only, or the AI is down: then [note] says so and no
+ * token is spent). [points] lists the key points with whether the answer covered them; empty without AI grading.
+ */
+@Serializable data class JudgeAnswerResponse(
+    val stars: Int,
+    val bestStars: Int = 0,
+    val verdictCorrect: Boolean,
+    val graded: Boolean = false,
+    val pointsCovered: Int = 0,
+    val points: List<KeyPointResult> = emptyList(),
+    val feedback: String = "",
+    val note: String? = null,
+    val tokensLeft: Int = 0,
+    val tokensMax: Int = 0,
+)
+
+@Serializable data class KeyPointResult(val text: String, val covered: Boolean)
