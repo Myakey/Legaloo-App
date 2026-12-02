@@ -237,4 +237,36 @@ class ApiParsingTest {
         assertNull(r.review.single().selectedIndex)
         assertEquals(11, r.progress.currentCourseId)
     }
+
+    // ---- DRAG from the backend (Prompt 5) ----
+
+    private fun dragLesson(scene: String, zones: String) = """{"courseId":12,"levelId":58,"type":"PRACTICE","title":"Kuis Bab 3","unitKind":"QUIZ","steps":[
+        {"position":1,"kind":"QUIZ","modeLabel":"KUIS","title":null,"mascotMessage":"","content":{"question":"q","options":[{"text":"a","correct":true},{"text":"b"}]}},
+        {"position":2,"kind":"DRAG","modeLabel":"MODE MAIN","title":"Seberangkan Rina","mascotMessage":"Tarik Rina!",
+         "content":{"question":"Tarik Rina ke tempat aman!","scene":"$scene",
+           "item":{"id":"rina","label":"Rina","startX":0.2,"startY":0.36},"zones":$zones,
+           "feedbackCorrect":"Hebat!","feedbackWrong":"Awas mobil!"}}]}"""
+
+    private val backendZones = """[{"id":"kiri","label":"","x":0.0,"y":0.38,"w":0.39,"h":0.42,"correct":false,"reaction":"CAR_HONK"},
+        {"id":"zebra","label":"Zebra cross","x":0.4,"y":0.38,"w":0.2,"h":0.42,"correct":true,"reaction":"SAFE_CROSS"},
+        {"id":"kanan","x":0.61,"y":0.38,"w":0.39,"h":0.42,"reaction":"CAR_HONK"}]"""
+
+    @Test fun parsesBackendDragWithUnlabelledZones() {
+        val lesson = json.decodeFromString<LessonDto>(dragLesson("CROSSING_STREET", backendZones)).toLesson()
+        assertEquals(2, lesson.steps.size)
+        val drag = lesson.steps[1].content as StepContent.Drag
+        assertEquals("MODE MAIN", lesson.steps[1].modeLabel)
+        assertEquals(listOf("", "Zebra cross", ""), drag.zones.map { it.label })
+        assertEquals(listOf("CAR_HONK", "SAFE_CROSS", "CAR_HONK"), drag.zones.map { it.reaction })
+        assertEquals(1, drag.zones.count { it.correct })
+    }
+
+    @Test fun skipsDragTheAppCannotDraw() {
+        fun dragSteps(scene: String, zones: String) =
+            json.decodeFromString<LessonDto>(dragLesson(scene, zones)).toLesson().steps.count { it.content is StepContent.Drag }
+        assertEquals(0, dragSteps("SCHOOL_GATE", backendZones)) // unknown scene
+        assertEquals(0, dragSteps("CROSSING_STREET", backendZones.replace("CAR_HONK", "EXPLOSION"))) // unknown reaction
+        assertEquals(0, dragSteps("CROSSING_STREET", backendZones.replace("\"correct\":true", "\"correct\":false"))) // no right zone
+        assertEquals(1, dragSteps("CROSSING_STREET", backendZones))
+    }
 }

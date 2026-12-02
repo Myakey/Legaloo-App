@@ -87,7 +87,10 @@ data class LessonUiState(
     val currentAttempt: Int get() = attempts[step] ?: 0
 
     /** A LESSON must get its challenge right, so a wrong answer offers COBA LAGI instead of LANJUT. */
-    val mustRetry: Boolean get() = !isExam && lesson?.type == LevelType.LESSON && isQuestion && isChecked && !selectedIsCorrect
+    val mustRetry: Boolean get() = !isExam && !usesPracticeRule && lesson?.type == LevelType.LESSON && isQuestion && isChecked && !selectedIsCorrect
+
+    /** Unit 3 (or an old PRACTICE level): only the first try of each challenge counts, then it moves on. */
+    val usesPracticeRule: Boolean get() = lesson?.unitKind == UnitKind.QUIZ || (lesson?.unitKind == null && lesson?.type == LevelType.PRACTICE)
 
     /** True when every question in the level was answered correctly. */
     val allCorrect: Boolean get() = lesson?.steps.orEmpty().withIndex().all { (i, s) ->

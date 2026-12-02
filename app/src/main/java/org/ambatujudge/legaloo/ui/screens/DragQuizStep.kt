@@ -67,15 +67,16 @@ import org.ambatujudge.legaloo.data.DragItem
 import org.ambatujudge.legaloo.data.DragZone
 import org.ambatujudge.legaloo.data.StepContent
 import org.ambatujudge.legaloo.ui.theme.LegalooTheme
+import org.ambatujudge.legaloo.data.DragScenes
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// Kunci adegan & reaksi yang dikenali app. Kunci tak dikenal tetap bisa dimainkan dengan latar & reaksi umum.
-private const val SCENE_CROSSING = "CROSSING_STREET"
-private const val REACTION_SAFE_CROSS = "SAFE_CROSS"
-private const val REACTION_CAR_HONK = "CAR_HONK"
+// Kunci adegan & reaksi yang dikenali app (daftarnya di DragScenes). Step dengan scene tak dikenal dilewati saat parsing.
+private const val SCENE_CROSSING = DragScenes.CROSSING_STREET
+private const val REACTION_SAFE_CROSS = DragScenes.SAFE_CROSS
+private const val REACTION_CAR_HONK = DragScenes.CAR_HONK
 
 private val CorrectGreen = Color(0xFF2E9E5B)
 private val Sky = Color(0xFFEAF3FF)

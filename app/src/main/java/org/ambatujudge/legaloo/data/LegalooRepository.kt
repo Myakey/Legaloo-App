@@ -127,6 +127,7 @@ internal data class LessonDto(
                     "CASE" -> ApiClient.json.decodeFromJsonElement(StepContent.Case.serializer(), step.content)
                         .takeIf { it.story.isNotBlank() }
                     "DRAG" -> ApiClient.json.decodeFromJsonElement(StepContent.Drag.serializer(), step.content)
+                        .takeIf(DragScenes::canDraw)
                     "SPOT" -> ApiClient.json.decodeFromJsonElement(StepContent.Spot.serializer(), step.content)
                         .takeIf(SpotScenes::canDraw)
                     else -> null

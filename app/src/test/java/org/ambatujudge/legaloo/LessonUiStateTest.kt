@@ -144,4 +144,38 @@ class LessonUiStateTest {
         assertEquals(3, Stars.forExam(90))
         assertEquals(3, Stars.forExam(100))
     }
+
+    // ---- Unit 3 with games (Prompt 5) ----
+
+    private val unit3 = Lesson(12, 58, LevelType.PRACTICE, "Kuis Bab 3", listOf(
+        LessonStep("KUIS", null, "", quiz),
+        LessonStep("MODE MAIN", null, "", spot),
+        LessonStep("MODE MAIN", null, "", drag),
+    ), unitKind = UnitKind.QUIZ)
+
+    @Test fun unit3MixedChallengesCountFirstTryOnly() {
+        var s = LessonUiState(lesson = unit3, answers = mapOf(0 to 1)).recordCheck() // quiz right
+        s = s.copy(step = 1).let { it.copy(answers = it.answers + (1 to 1)) }.recordCheck() // spot: found 1 of 2
+        assertFalse(s.mustRetry) // no COBA LAGI in unit 3, even for a game
+        s = s.copy(step = 2).let { it.copy(answers = it.answers + (2 to 1)) }.recordCheck() // drag onto the zebra cross
+        assertEquals(2, s.correctCount)
+        assertEquals(2, s.localStars)
+        val request = s.completeRequest(4, "id")
+        assertEquals(2, request.correctCount)
+        assertEquals(null, request.attempts)
+    }
+
+    @Test fun unit3SpotHintCountsAndCaps() {
+        val s = LessonUiState(lesson = unit3, firstTry = mapOf(0 to true, 1 to true, 2 to true), hintsUsed = 1)
+        assertEquals(2, s.localStars) // 3/3 but a hint was used
+        assertEquals(1, s.completeRequest(4, "id").hintsUsed)
+        assertEquals(3, s.copy(hintsUsed = 0).localStars)
+    }
+
+    @Test fun unit3LessonTypedLevelStillNeverRetries() {
+        // Even if an admin marks the quiz unit as LESSON, unit 3 follows the PRACTICE rule.
+        val s = LessonUiState(lesson = unit3.copy(type = LevelType.LESSON), answers = mapOf(0 to 0)).recordCheck()
+        assertTrue(s.usesPracticeRule)
+        assertFalse(s.mustRetry)
+    }
 }

@@ -38,6 +38,26 @@ object Stars {
     private fun capForHints(stars: Int, hintsUsed: Int) = if (hintsUsed > 0) minOf(stars, 2) else stars
 }
 
+/**
+ * Scenes and reactions the app can draw for `DRAG` steps. A step using an unknown scene or reaction is skipped.
+ * To add one: draw it in `DragQuizStep.kt`, add its key here, release the app, then allow it in the backend.
+ */
+object DragScenes {
+    const val CROSSING_STREET = "CROSSING_STREET"
+    const val SAFE_CROSS = "SAFE_CROSS"
+    const val CAR_HONK = "CAR_HONK"
+
+    val scenes: Set<String> = setOf(CROSSING_STREET)
+    val reactions: Set<String> = setOf(SAFE_CROSS, CAR_HONK)
+
+    /** Known scene, at least two zones, exactly one correct, and every reaction known (or none). */
+    fun canDraw(drag: StepContent.Drag): Boolean =
+        drag.scene in scenes &&
+            drag.zones.size >= 2 &&
+            drag.zones.count { it.correct } == 1 &&
+            drag.zones.all { it.reaction.isBlank() || it.reaction in reactions }
+}
+
 /** Scenes and spots the app can draw for `SPOT` steps. A step using anything else is skipped. */
 object SpotScenes {
     const val STREET = "STREET"
