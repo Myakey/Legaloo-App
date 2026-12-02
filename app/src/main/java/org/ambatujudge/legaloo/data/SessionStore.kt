@@ -81,6 +81,7 @@ object SessionStore {
     fun clear() {
         prefs?.edit()?.clear()?.apply()
         LegalooRepository.clear()
+        ChatRepository.clear()
     }
 
     fun expire() {

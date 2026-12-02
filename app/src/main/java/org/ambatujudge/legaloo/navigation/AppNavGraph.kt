@@ -18,7 +18,7 @@ import org.ambatujudge.legaloo.ui.screens.CourseListScreen
 import org.ambatujudge.legaloo.ui.screens.HomeScreen
 import org.ambatujudge.legaloo.ui.screens.LessonScreen
 import org.ambatujudge.legaloo.ui.screens.LoginScreen
-import org.ambatujudge.legaloo.ui.screens.PlaceholderScreen
+import org.ambatujudge.legaloo.ui.screens.ChatScreen
 import org.ambatujudge.legaloo.ui.screens.ProfileScreen
 import org.ambatujudge.legaloo.ui.screens.RegisterScreen
 import org.ambatujudge.legaloo.ui.screens.ReminderScreen
@@ -51,7 +51,7 @@ fun AppNavGraph(navController: NavHostController, courseViewModel: CourseViewMod
                 navController.navigate(Routes.HOME) { popUpTo(navController.graph.id) { inclusive = true } }
             })
         }
-        composable(Routes.CHAT) { PlaceholderScreen("Tanya Legaloo") }
+        composable(Routes.CHAT) { ChatScreen(viewModel = viewModel()) }
         composable(Routes.PROFILE) {
             ProfileScreen(onLogout = {
                 navController.navigate(Routes.WELCOME) { popUpTo(navController.graph.id) { inclusive = true } }
