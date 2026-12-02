@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.ambatujudge.legaloo.data.Course
 import org.ambatujudge.legaloo.data.LegalooRepository
+import org.ambatujudge.legaloo.data.SessionStore
 import org.ambatujudge.legaloo.data.remote.ApiException
 
 class CourseViewModel : ViewModel() {
@@ -27,7 +28,8 @@ class CourseViewModel : ViewModel() {
             try {
                 LegalooRepository.refreshCourses()
             } catch (e: ApiException) {
-                _error.value = e.detail
+                // No jenjang yet: MainActivity opens the jenjang screen, so keep the spinner instead of an error.
+                if (!SessionStore.handleMissingEducationLevel(e)) _error.value = e.detail
             } finally {
                 _isLoading.value = false
             }

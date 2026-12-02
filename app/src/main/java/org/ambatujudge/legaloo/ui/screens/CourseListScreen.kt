@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.ambatujudge.legaloo.data.Course
+import org.ambatujudge.legaloo.data.SessionStore
 import org.ambatujudge.legaloo.ui.theme.LocalExtraColors
 import org.ambatujudge.legaloo.ui.components.LoadStatus
 import org.ambatujudge.legaloo.ui.components.pressClickable
@@ -31,6 +32,10 @@ fun CourseListScreen(viewModel: CourseViewModel, onCourseClick: (Int) -> Unit, m
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 28.dp)) {
         Spacer(Modifier.height(16.dp))
         Text("Kursus", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
+        val educationLevel = remember { SessionStore.educationLevel }
+        if (educationLevel != null) {
+            Text("Materi jenjang ${educationLevel.name}", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Spacer(Modifier.height(24.dp))
         if (courses.isEmpty()) LoadStatus(error = error, onRetry = viewModel::refresh)
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {

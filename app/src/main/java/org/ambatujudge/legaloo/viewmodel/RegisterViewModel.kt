@@ -22,6 +22,8 @@ data class RegisterUiState(
     val educationLevelError: String? = null,
     val formError: String? = null,
     val isLoading: Boolean = false,
+    /** The jenjang confirmation dialog is open; the account is created only after "Ya, buat akun". */
+    val confirming: Boolean = false,
     val registeredName: String? = null
 ) {
     val hasErrors: Boolean get() = nameError != null || emailError != null || passwordError != null || educationLevelError != null
@@ -41,10 +43,17 @@ class RegisterViewModel : ViewModel() {
         val current = _state.value
         if (current.isLoading) return
         val checked = current.copy(nameError = AuthValidator.name(current.name), emailError = AuthValidator.email(current.email), passwordError = AuthValidator.newPassword(current.password), educationLevelError = AuthValidator.educationLevel(current.educationLevel))
-        // TODO(Prompt 2): RegisterScreen has no jenjang picker yet, so its error is also shown as the form error.
-        if (checked.hasErrors) { _state.value = checked.copy(formError = checked.educationLevelError); return }
-        val educationLevel = checkNotNull(current.educationLevel)
-        _state.value = checked.copy(isLoading = true, formError = null)
+        _state.value = if (checked.hasErrors) checked else checked.copy(confirming = true, formError = null)
+    }
+
+    fun dismissConfirm() = _state.update { it.copy(confirming = false) }
+
+    /** "Ya, buat akun" in the confirmation dialog: creates the account with the chosen jenjang. */
+    fun confirm() {
+        val current = _state.value
+        if (current.isLoading) return
+        val educationLevel = current.educationLevel ?: return _state.update { it.copy(confirming = false) }
+        _state.value = current.copy(confirming = false, isLoading = true, formError = null)
         viewModelScope.launch {
             try {
                 val user = AuthRepository.register(current.name.trim(), current.email.trim(), current.password, educationLevel)
@@ -56,7 +65,7 @@ class RegisterViewModel : ViewModel() {
                         "name" -> it.copy(isLoading = false, nameError = e.detail)
                         "email" -> it.copy(isLoading = false, emailError = e.detail)
                         "password" -> it.copy(isLoading = false, passwordError = e.detail)
-                        "educationLevel" -> it.copy(isLoading = false, educationLevelError = e.detail, formError = e.detail)
+                        "educationLevel" -> it.copy(isLoading = false, educationLevelError = e.detail)
                         else -> it.copy(isLoading = false, formError = e.detail)
                     }
                 }

@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import org.ambatujudge.legaloo.data.remote.ApiException
 
 /** Keeps the bearer token across app restarts. Tokens last 30 days; there is no refresh. */
 object SessionStore {
@@ -19,6 +20,10 @@ object SessionStore {
     private val _expired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     /** Emits when the server rejected the token (401). The app should go to the login screen. */
     val expired: SharedFlow<Unit> = _expired.asSharedFlow()
+
+    private val _educationLevelRequired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** Emits when the server says the account has no jenjang yet. The app should open the jenjang screen. */
+    val educationLevelRequired: SharedFlow<Unit> = _educationLevelRequired.asSharedFlow()
 
     fun init(context: Context) {
         if (prefs == null) prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -47,6 +52,17 @@ object SessionStore {
 
     fun updateEducationLevel(level: EducationLevel?) {
         prefs?.edit()?.putString(KEY_EDUCATION_LEVEL, level?.name)?.apply()
+    }
+
+    /**
+     * Course data answers 409 with field "educationLevel" while the account has no jenjang.
+     * Returns true when [e] is that error: the stored jenjang is cleared and [educationLevelRequired] fires.
+     */
+    fun handleMissingEducationLevel(e: ApiException): Boolean {
+        if (e.status != 409 || e.field != "educationLevel") return false
+        updateEducationLevel(null)
+        _educationLevelRequired.tryEmit(Unit)
+        return true
     }
 
     fun clear() {

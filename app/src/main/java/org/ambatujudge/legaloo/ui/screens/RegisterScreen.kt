@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.ambatujudge.legaloo.ui.components.AuthLayout
 import org.ambatujudge.legaloo.ui.components.AuthSwitchLink
+import org.ambatujudge.legaloo.ui.components.EducationLevelConfirmDialog
+import org.ambatujudge.legaloo.ui.components.EducationLevelPicker
 import org.ambatujudge.legaloo.ui.components.LegalooButton
 import org.ambatujudge.legaloo.ui.components.LegalooTextField
 import org.ambatujudge.legaloo.ui.theme.LegalooTheme
@@ -46,10 +48,18 @@ fun RegisterScreen(viewModel: RegisterViewModel, onRegistered: (String) -> Unit,
         LegalooTextField(label = "Kata sandi", value = state.password, onValueChange = viewModel::onPasswordChange, placeholder = "password", error = state.passwordError, enabled = !state.isLoading, isPassword = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { submit() }))
+        Spacer(Modifier.height(16.dp))
+        EducationLevelPicker(selected = state.educationLevel, onSelect = viewModel::onEducationLevelChange, error = state.educationLevelError, enabled = !state.isLoading)
+        Spacer(Modifier.height(8.dp))
+        Text("⚠ Jenjang tidak dapat diubah setelah akun dibuat.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         state.formError?.let {
             Spacer(Modifier.height(8.dp))
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         }
+    }
+    val level = state.educationLevel
+    if (state.confirming && level != null) {
+        EducationLevelConfirmDialog(level = level, onConfirm = viewModel::confirm, onDismiss = viewModel::dismissConfirm)
     }
 }
 

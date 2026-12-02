@@ -8,7 +8,9 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import org.ambatujudge.legaloo.data.SessionStore
 import org.ambatujudge.legaloo.ui.screens.CourseContentScreen
+import org.ambatujudge.legaloo.ui.screens.EducationLevelScreen
 import org.ambatujudge.legaloo.ui.screens.CourseListScreen
 import org.ambatujudge.legaloo.ui.screens.HomeScreen
 import org.ambatujudge.legaloo.ui.screens.LessonScreen
@@ -24,7 +26,7 @@ import org.ambatujudge.legaloo.viewmodel.HomeViewModel
 @Composable
 fun AppNavGraph(navController: NavHostController, courseViewModel: CourseViewModel, homeViewModel: HomeViewModel, startDestination: String, modifier: Modifier = Modifier) {
     val enterApp = { _: String ->
-        navController.navigate(Routes.HOME) { popUpTo(navController.graph.id) { inclusive = true } }
+        navController.navigate(Routes.appStart(SessionStore.needsEducationLevel)) { popUpTo(navController.graph.id) { inclusive = true } }
     }
     NavHost(navController = navController, startDestination = startDestination, modifier = modifier) {
         composable(Routes.WELCOME) { WelcomeScreen(onStartClick = { navController.navigate(Routes.REGISTER) }, onLoginClick = { navController.navigate(Routes.LOGIN) }) }
@@ -36,6 +38,11 @@ fun AppNavGraph(navController: NavHostController, courseViewModel: CourseViewMod
                 onContinueClick = { id -> navController.navigate(Routes.courseContent(id)) },
                 onReminderClick = { navController.navigate(Routes.REMINDER) },
             )
+        }
+        composable(Routes.EDUCATION_LEVEL) {
+            EducationLevelScreen(viewModel = viewModel(), onDone = {
+                navController.navigate(Routes.HOME) { popUpTo(navController.graph.id) { inclusive = true } }
+            })
         }
         composable(Routes.CHAT) { PlaceholderScreen("Tanya Legaloo") }
         composable(Routes.PROFILE) {

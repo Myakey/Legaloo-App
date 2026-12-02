@@ -2,6 +2,13 @@ package org.ambatujudge.legaloo.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -19,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.ambatujudge.legaloo.data.EducationLevel
 import org.ambatujudge.legaloo.data.SessionStore
 import org.ambatujudge.legaloo.ui.components.LegalooButton
 import org.ambatujudge.legaloo.ui.components.LegalooCard
@@ -27,6 +35,7 @@ import org.ambatujudge.legaloo.ui.components.LegalooCard
 fun ProfileScreen(onLogout: () -> Unit, modifier: Modifier = Modifier) {
     val name = remember { SessionStore.userName }
     val email = remember { SessionStore.userEmail }
+    val educationLevel = remember { SessionStore.educationLevel }
     var confirming by remember { mutableStateOf(false) }
 
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 28.dp)) {
@@ -40,6 +49,10 @@ fun ProfileScreen(onLogout: () -> Unit, modifier: Modifier = Modifier) {
             if (email != null) {
                 Text(email, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }
+        if (educationLevel != null) {
+            Spacer(Modifier.height(16.dp))
+            EducationLevelCard(educationLevel)
         }
         Spacer(Modifier.height(24.dp))
         LegalooButton(
@@ -65,5 +78,27 @@ fun ProfileScreen(onLogout: () -> Unit, modifier: Modifier = Modifier) {
             },
             dismissButton = { TextButton(onClick = { confirming = false }) { Text("Batal") } },
         )
+    }
+}
+
+/** The account's jenjang: fixed since registration, so it is shown with a lock and no action. */
+@Composable
+private fun EducationLevelCard(level: EducationLevel) {
+    LegalooCard {
+        Text("JENJANG PENDIDIKAN", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                level.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.small).padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(level.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+            Icon(Icons.Filled.Lock, contentDescription = "Terkunci", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("Dipilih saat pendaftaran dan tidak dapat diubah.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

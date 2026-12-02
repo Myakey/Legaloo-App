@@ -38,7 +38,7 @@ fun LegalooApp() {
     val navController = rememberNavController()
     val courseViewModel: CourseViewModel = viewModel()
     val homeViewModel: HomeViewModel = viewModel()
-    val startDestination = remember { if (SessionStore.isLoggedIn) Routes.HOME else Routes.WELCOME }
+    val startDestination = remember { if (SessionStore.isLoggedIn) Routes.appStart(SessionStore.needsEducationLevel) else Routes.WELCOME }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
@@ -49,8 +49,17 @@ fun LegalooApp() {
         }
     }
 
+    // The server says the account has no jenjang (409): pick one before going on.
+    LaunchedEffect(navController) {
+        SessionStore.educationLevelRequired.collect {
+            if (navController.currentDestination?.route != Routes.EDUCATION_LEVEL) {
+                navController.navigate(Routes.EDUCATION_LEVEL) { popUpTo(navController.graph.id) { inclusive = true } }
+            }
+        }
+    }
+
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
-        if (currentRoute != null && currentRoute !in Routes.AUTH_ROUTES) {
+        if (currentRoute != null && currentRoute !in Routes.FULL_SCREEN_ROUTES) {
             LegalooBottomBar(currentRoute = currentRoute, onItemClick = { route ->
                 navController.navigate(route) {
                     popUpTo(Routes.HOME)
