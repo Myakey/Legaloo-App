@@ -88,6 +88,8 @@ private fun CourseProgressBar(progress: Float, modifier: Modifier = Modifier) {
 
 @androidx.compose.ui.tooling.preview.Preview(showBackground = true, widthDp = 395, heightDp = 850)
 @Composable
+// Preview only: it never runs in the app, so constructing the ViewModel here is fine.
+@android.annotation.SuppressLint("ViewModelConstructorInComposable")
 private fun CourseListPreview() {
     org.ambatujudge.legaloo.ui.theme.LegalooTheme { CourseListScreen(CourseViewModel(), {}) }
 }

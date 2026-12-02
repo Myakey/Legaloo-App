@@ -65,4 +65,6 @@ fun RegisterScreen(viewModel: RegisterViewModel, onRegistered: (String) -> Unit,
 
 @Preview(showBackground = true, widthDp = 395, heightDp = 850)
 @Composable
+// Preview only: it never runs in the app, so constructing the ViewModel here is fine.
+@android.annotation.SuppressLint("ViewModelConstructorInComposable")
 private fun RegisterScreenPreview() { LegalooTheme { RegisterScreen(viewModel = RegisterViewModel(), onRegistered = {}, onLoginClick = {}) } }

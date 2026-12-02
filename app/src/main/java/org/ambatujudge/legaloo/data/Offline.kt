@@ -100,6 +100,12 @@ fun playedAtNow(now: OffsetDateTime = OffsetDateTime.now()): String =
 fun answeredIds(results: List<SyncResult>): List<String> =
     results.filter { it.status == "APPLIED" || it.status == "DUPLICATE" || it.status == "REJECTED" }.map { it.clientId }
 
+/**
+ * Whether the data stored on the device belongs to a different account than the one logging in ([owner] null =
+ * unknown, e.g. stored before owners were recorded: kept). Same account = kept, so its offline queue survives re-login.
+ */
+fun belongsToAnotherAccount(owner: String?, userId: String): Boolean = owner != null && owner != userId
+
 // ---- Offline lock state ----
 
 /** A level finished offline and not synced yet, with the stars shown for it. */

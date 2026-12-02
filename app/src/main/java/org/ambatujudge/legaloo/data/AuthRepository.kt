@@ -1,6 +1,7 @@
 package org.ambatujudge.legaloo.data
 
 import org.ambatujudge.legaloo.data.remote.ApiClient
+import org.ambatujudge.legaloo.data.remote.ApiException
 
 /** All functions throw [org.ambatujudge.legaloo.data.remote.ApiException] on failure. */
 object AuthRepository {
@@ -29,8 +30,19 @@ object AuthRepository {
         return me
     }
 
-    private fun store(response: AuthResponse): User {
+    /**
+     * Logout: first tries to send results still waiting in the offline queue (they would be lost), then removes this
+     * account's data from the device and ends the session.
+     */
+    suspend fun logout() {
+        try { LegalooRepository.syncPending() } catch (_: ApiException) { /* offline: those results are lost */ }
+        LegalooRepository.wipeLocal()
+        SessionStore.clear()
+    }
+
+    private suspend fun store(response: AuthResponse): User {
         LegalooRepository.clear()
+        LegalooRepository.onAccountLogin(response.user.id)
         SessionStore.save(response)
         return response.user
     }

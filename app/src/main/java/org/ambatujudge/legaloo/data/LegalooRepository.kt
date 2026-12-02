@@ -13,15 +13,13 @@ import org.ambatujudge.legaloo.data.local.ContentBundleEntity
 import org.ambatujudge.legaloo.data.local.LocalDao
 import org.ambatujudge.legaloo.data.local.LocalStore
 import org.ambatujudge.legaloo.data.local.PendingEventEntity
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 
 private const val KEY_COURSES = "courses"
 private const val KEY_PROGRESS = "progress"
+/** Which account the Room data belongs to (user id). */
+private const val KEY_OWNER = "owner"
 
 /** Longest Judge reasoning the app sends (the server also limits it). */
 const val JUDGE_REASONING_MAX = 500
@@ -41,7 +39,6 @@ object LegalooRepository {
 
     private val dao: LocalDao? get() = LocalStore.dao
     private val json get() = ApiClient.json
-    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val coursesSerializer = ListSerializer(Course.serializer())
 
     @Volatile private var bundle: ContentBundle? = null
@@ -200,6 +197,28 @@ object LegalooRepository {
         return mergeOffline(courses, pending)
     }
 
+    /**
+     * Called on login/register before anything is shown. If the stored data belongs to another account it is wiped
+     * first (and awaited), so nobody sees or syncs someone else's results. The same account keeps its queue.
+     */
+    suspend fun onAccountLogin(userId: String) {
+        val store = dao ?: return
+        val owner = store.cache(KEY_OWNER)?.json
+        if (belongsToAnotherAccount(owner, userId)) wipe(store)
+        store.saveCache(CacheEntity(KEY_OWNER, userId, System.currentTimeMillis()))
+    }
+
+    /** Explicit logout: removes everything stored on the device for this account, queue included (awaited). */
+    suspend fun wipeLocal() {
+        dao?.let { wipe(it) }
+    }
+
+    private suspend fun wipe(store: LocalDao) {
+        store.clearQueue()
+        store.clearCache()
+        store.clearBundle()
+    }
+
     private suspend fun <T> cached(key: String, serializer: KSerializer<T>): T? =
         dao?.cache(key)?.let { runCatching { json.decodeFromString(serializer, it.json) }.getOrNull() }
 
@@ -278,11 +297,14 @@ object LegalooRepository {
         _progress.value = progress
     }
 
-    /** Logout: forgets this account's data, including the stored bundle and anything still queued. */
+    /**
+     * Forgets what is in memory (login, token expiry, jenjang change). The Room data (bundle, last copies and the
+     * sync queue) stays, so results played offline survive logging in again; [onAccountLogin] wipes it when a
+     * different account logs in, and [wipeLocal] on an explicit logout.
+     */
     fun clear() {
         bundle = null
         contentChecked = false
-        dao?.let { store -> io.launch { store.clearQueue(); store.clearCache(); store.clearBundle() } }
         _courses.value = emptyList()
         _progress.value = null
         _lastExamResult.value = null

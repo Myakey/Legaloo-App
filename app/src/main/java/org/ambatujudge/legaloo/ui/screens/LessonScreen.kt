@@ -301,7 +301,7 @@ private fun DrawScope.drawCrossing(pedestrianGreen: Boolean, showCar: Boolean) {
 private fun StepQuiz(quiz: StepContent.Quiz, selected: Int, checked: Boolean, onSelect: (Int) -> Unit) {
     quiz.imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
         // Illustrated questions stay answerable if the picture fails: the context is in the question too.
-        LessonImage(url = url, alt = "")
+        LessonImage(url = url, alt = "Gambar soal", errorText = "Gambar soal belum bisa dimuat. Jawab dari teks soalnya, ya.")
         Spacer(Modifier.height(14.dp))
     }
     quizCategoryLabel(quiz.category)?.let {
@@ -332,13 +332,14 @@ private fun StepQuiz(quiz: StepContent.Quiz, selected: Int, checked: Boolean, on
     if (checked) {
         Spacer(Modifier.height(4.dp))
         val correct = quiz.options.getOrNull(selected)?.correct == true
+        val explanation = quiz.explanation?.takeIf { it.isNotBlank() }
+        // The feedback line is the short verdict; the explanation always gets its own Pembahasan card.
         Text(
-            text = if (correct) quiz.feedbackCorrect else quiz.feedbackWrong,
+            text = feedbackWithoutExplanation(if (correct) quiz.feedbackCorrect else quiz.feedbackWrong, explanation, correct),
             style = MaterialTheme.typography.titleMedium,
             color = if (correct) CorrectGreen else MaterialTheme.colorScheme.error,
         )
-        // The seed's feedback often repeats the explanation; show it only when it adds something.
-        quiz.explanation?.takeIf { it.isNotBlank() && it !in (if (correct) quiz.feedbackCorrect else quiz.feedbackWrong) }?.let {
+        explanation?.let {
             Spacer(Modifier.height(10.dp))
             ExplanationCard(it)
         }

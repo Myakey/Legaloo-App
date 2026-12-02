@@ -28,6 +28,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.ambatujudge.legaloo.data.EducationLevel
 import org.ambatujudge.legaloo.data.SessionStore
+import org.ambatujudge.legaloo.data.AuthRepository
+import org.ambatujudge.legaloo.data.LegalooRepository
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import org.ambatujudge.legaloo.ui.components.LegalooButton
 import org.ambatujudge.legaloo.ui.components.LegalooCard
 
@@ -37,6 +42,10 @@ fun ProfileScreen(onLogout: () -> Unit, modifier: Modifier = Modifier) {
     val email = remember { SessionStore.userEmail }
     val educationLevel = remember { SessionStore.educationLevel }
     var confirming by remember { mutableStateOf(false) }
+    var loggingOut by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    // Results played offline and not sent yet: logging out tries to send them, and warns they may be lost.
+    val pending by produceState(0, confirming) { value = LegalooRepository.pendingCount() }
 
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 28.dp)) {
         Spacer(Modifier.height(16.dp))
@@ -68,12 +77,24 @@ fun ProfileScreen(onLogout: () -> Unit, modifier: Modifier = Modifier) {
 
     if (confirming) {
         AlertDialog(
-            onDismissRequest = { confirming = false },
+            onDismissRequest = { if (!loggingOut) confirming = false },
             title = { Text("Keluar dari akun?") },
-            text = { Text("Kamu perlu masuk lagi untuk melanjutkan belajar.") },
+            text = {
+                Text(
+                    if (pending > 0) "Ada $pending hasil belajar yang belum terkirim. Kami coba kirim dulu; kalau kamu sedang offline, hasil itu akan hilang.\n\nKamu perlu masuk lagi untuk melanjutkan belajar."
+                    else "Kamu perlu masuk lagi untuk melanjutkan belajar.",
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { confirming = false; SessionStore.clear(); onLogout() }) {
-                    Text("Keluar", color = MaterialTheme.colorScheme.error)
+                TextButton(enabled = !loggingOut, onClick = {
+                    loggingOut = true
+                    scope.launch {
+                        AuthRepository.logout()
+                        confirming = false
+                        onLogout()
+                    }
+                }) {
+                    Text(if (loggingOut) "Mengirim…" else "Keluar", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = { TextButton(onClick = { confirming = false }) { Text("Batal") } },

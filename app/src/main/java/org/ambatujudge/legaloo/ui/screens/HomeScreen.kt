@@ -143,6 +143,8 @@ private fun DayBubble(day: StudyDay, index: Int) {
 
 @Preview(showBackground = true, widthDp = 395, heightDp = 850)
 @Composable
+// Preview only: it never runs in the app, so constructing the ViewModel here is fine.
+@android.annotation.SuppressLint("ViewModelConstructorInComposable")
 private fun HomeScreenPreview() {
     LegalooTheme { HomeScreen(viewModel = HomeViewModel(), onContinueClick = {}) }
 }

@@ -77,4 +77,6 @@ fun LoginScreen(viewModel: LoginViewModel, onLoggedIn: (String) -> Unit, onRegis
 
 @Preview(showBackground = true, widthDp = 395, heightDp = 850)
 @Composable
+// Preview only: it never runs in the app, so constructing the ViewModel here is fine.
+@android.annotation.SuppressLint("ViewModelConstructorInComposable")
 private fun LoginScreenPreview() { LegalooTheme { LoginScreen(viewModel = LoginViewModel(), onLoggedIn = {}, onRegisterClick = {}) } }

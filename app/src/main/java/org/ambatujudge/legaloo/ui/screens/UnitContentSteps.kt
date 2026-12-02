@@ -49,6 +49,16 @@ internal fun quizCategoryLabel(category: String?): String? = when (category) {
     else -> null
 }
 
+/**
+ * The feedback line after PERIKSA without the explanation, which shows in its own card below. The seed's feedback
+ * repeats it ("Benar! Aturan dibuat agar…"), so only "Benar!" stays. If nothing is left, a plain verdict is shown.
+ */
+internal fun feedbackWithoutExplanation(feedback: String, explanation: String?, correct: Boolean): String {
+    val fallback = if (correct) "Benar!" else "Belum tepat."
+    if (explanation.isNullOrBlank()) return feedback.ifBlank { fallback }
+    return feedback.replace(explanation.trim(), "").trim().ifEmpty { fallback }
+}
+
 /** `IMAGE` step: the illustration in a 3:2 frame inside a content card, caption below. */
 @Composable
 internal fun ImageStep(image: StepContent.Image) {
@@ -63,10 +73,10 @@ internal fun ImageStep(image: StepContent.Image) {
 
 /**
  * A 3:2 picture from the lesson bucket. A spinner while it loads; if it fails (e.g. offline),
- * a grey box with the [alt] text so the content still reads.
+ * a grey box with [errorText] (the [alt] text by default) so the content still reads.
  */
 @Composable
-internal fun LessonImage(url: String, alt: String, modifier: Modifier = Modifier) {
+internal fun LessonImage(url: String, alt: String, modifier: Modifier = Modifier, errorText: String = alt) {
     val shape = MaterialTheme.shapes.medium
     SubcomposeAsyncImage(
         model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
@@ -78,7 +88,7 @@ internal fun LessonImage(url: String, alt: String, modifier: Modifier = Modifier
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
             }
         },
-        error = { ImageErrorBox(alt) },
+        error = { ImageErrorBox(errorText) },
     )
 }
 
