@@ -1,5 +1,13 @@
 package org.ambatujudge.legaloo
 
+import org.ambatujudge.legaloo.data.AuthResponse
+import org.ambatujudge.legaloo.data.EducationLevel
+import org.ambatujudge.legaloo.data.ExamResult
+import org.ambatujudge.legaloo.data.ExamSubmitRequest
+import org.ambatujudge.legaloo.data.MeResponse
+import org.ambatujudge.legaloo.data.RegisterRequest
+import org.ambatujudge.legaloo.data.UnitKind
+import org.ambatujudge.legaloo.data.User
 import org.ambatujudge.legaloo.data.CompleteRequest
 import org.ambatujudge.legaloo.data.CompleteResponse
 import org.ambatujudge.legaloo.data.Course
@@ -117,5 +125,116 @@ class ApiParsingTest {
         assertEquals("""{"minutesSpent":4,"clientId":"id","attempts":1}""", lesson)
         val practice = json.encodeToString(CompleteRequest.serializer(), CompleteRequest(minutesSpent = 4, clientId = "id", correctCount = 2, hintsUsed = 1))
         assertEquals("""{"minutesSpent":4,"clientId":"id","correctCount":2,"hintsUsed":1}""", practice)
+    }
+
+    // ---- Jenjang and the 5-unit curriculum (samples from materi-seed.json, imagePath served as imageUrl) ----
+
+    @Test fun parsesJenjangCourseWithUnits() {
+        val body = """[{"id":10,"number":1,"title":"Aturan di Sekitarku","progress":0.4,"unitLabel":"BAB 1","isCurrent":true,
+            "educationLevel":"SD","objectives":["Menjelaskan arti aturan"],"legalBasis":["UUD 1945 Pasal 1 ayat 3"],
+            "stars":2,"maxStars":6,"levels":[
+            {"id":41,"type":"LESSON","state":"COMPLETED","title":"Apa Itu Aturan?","unitKind":"INTRO"},
+            {"id":45,"type":"PRACTICE","state":"COMPLETED","title":"Ujian Bab 1","stars":2,"unitKind":"EXAM","examScore":60}]}]"""
+        val course = json.decodeFromString<List<Course>>(body).single()
+        assertEquals("SD", course.educationLevel)
+        assertEquals(listOf("Menjelaskan arti aturan"), course.objectives)
+        assertEquals(UnitKind.INTRO, course.levels[0].unitKind)
+        assertEquals(UnitKind.EXAM, course.levels[1].unitKind)
+        assertEquals(60, course.levels[1].examScore)
+        assertNull(course.levels[0].examScore)
+        assertEquals(6, course.maxStars)
+    }
+
+    @Test fun oldCourseWithoutUnitsStillParses() {
+        val body = """{"id":1,"number":1,"title":"t","progress":0,"unitLabel":"","isCurrent":false,"levels":[{"id":1,"type":"LESSON","state":"ACTIVE"}]}"""
+        val course = json.decodeFromString<Course>(body)
+        assertNull(course.levels[0].unitKind)
+        assertNull(course.educationLevel)
+        assertTrue(course.objectives.isEmpty())
+    }
+
+    @Test fun parsesUserWithAndWithoutJenjang() {
+        val auth = json.decodeFromString<AuthResponse>("""{"token":"t","user":{"id":"u","name":"Budi","email":"b@x.id","educationLevel":"SMP"}}""")
+        assertEquals(EducationLevel.SMP, auth.user.educationLevel)
+        val old = json.decodeFromString<User>("""{"id":"u","name":"Budi","email":"b@x.id","educationLevel":null}""")
+        assertNull(old.educationLevel)
+        val me = json.decodeFromString<MeResponse>("""{"id":"u","name":"Budi","email":"b@x.id","educationLevel":"SD","dailyGoalMinutes":10,"role":"user"}""")
+        assertEquals(EducationLevel.SD, me.educationLevel)
+        assertEquals("Sekolah Dasar", EducationLevel.SD.label)
+    }
+
+    @Test fun registerSendsJenjangCode() {
+        val body = json.encodeToString(RegisterRequest.serializer(), RegisterRequest("Budi", "b@x.id", "legaloo123", EducationLevel.SMA))
+        assertTrue(body, body.contains(""""educationLevel":"SMA""""))
+    }
+
+    @Test fun parsesImageCaseAndReadKeyPoints() {
+        val body = """{"courseId":10,"levelId":42,"type":"LESSON","title":"Aturan di Sekitar","unitKind":"ILLUSTRATED","steps":[
+            {"position":1,"kind":"READ","modeLabel":"MATERI","title":"Apa Itu Aturan?","mascotMessage":"m",
+             "content":{"paragraphs":["Aturan adalah petunjuk."],"keyPoints":["Aturan = petunjuk boleh dan tidak boleh"]}},
+            {"position":2,"kind":"IMAGE","modeLabel":"ILUSTRASI","title":"Peta Aturan","mascotMessage":"m",
+             "content":{"imageUrl":"https://x.supabase.co/storage/v1/object/public/lesson-illustrations/sd/bab1/u2-aturan-sekitar.png",
+                        "caption":"Aturan ada di rumah, sekolah, dan jalan.","alt":"Tiga panel"}},
+            {"position":3,"kind":"CASE","modeLabel":"CONTOH KASUS","title":"Kasus: Antrean Kantin","mascotMessage":"m",
+             "content":{"story":"Beni menyerobot antrean.","analysis":["Beni melanggar aturan antre."],"solution":"Beni kembali ke belakang."}},
+            {"position":4,"kind":"IMAGE","modeLabel":"ILUSTRASI","mascotMessage":"m","content":{"imageUrl":"","caption":"kosong"}},
+            {"position":5,"kind":"CASE","modeLabel":"CONTOH KASUS","mascotMessage":"m","content":{"analysis":["tanpa cerita"]}}]}"""
+        val lesson = json.decodeFromString<LessonDto>(body).toLesson()
+        assertEquals(UnitKind.ILLUSTRATED, lesson.unitKind)
+        assertEquals(3, lesson.steps.size) // blank image and story-less case are skipped
+        assertEquals(listOf("Aturan = petunjuk boleh dan tidak boleh"), (lesson.steps[0].content as StepContent.Read).keyPoints)
+        val image = lesson.steps[1].content as StepContent.Image
+        assertTrue(image.imageUrl.endsWith("u2-aturan-sekitar.png"))
+        assertEquals("Tiga panel", image.alt)
+        val case = lesson.steps[2].content as StepContent.Case
+        assertEquals("Beni kembali ke belakang.", case.solution)
+        assertEquals(1, case.analysis.size)
+    }
+
+    @Test fun parsesQuizCategoryImageAndExplanation() {
+        val body = """{"courseId":10,"levelId":43,"type":"PRACTICE","title":"Kuis","unitKind":"QUIZ","steps":[
+            {"position":1,"kind":"QUIZ","modeLabel":"KUIS","title":null,"mascotMessage":"","content":{
+             "question":"Apa tujuan utama dibuatnya aturan?","category":"BASIC","imageUrl":null,
+             "options":[{"text":"Supaya orang takut","correct":false},{"text":"Supaya hidup aman, tertib, dan adil","correct":true}],
+             "explanation":"Aturan dibuat agar kehidupan bersama aman.","feedbackCorrect":"Benar!","feedbackWrong":"Belum tepat."}}]}"""
+        val quiz = json.decodeFromString<LessonDto>(body).toLesson().steps.single().content as StepContent.Quiz
+        assertEquals("BASIC", quiz.category)
+        assertNull(quiz.imageUrl)
+        assertEquals("Aturan dibuat agar kehidupan bersama aman.", quiz.explanation)
+        assertTrue(quiz.options[1].correct)
+    }
+
+    @Test fun parsesExamLessonWithoutAnswerKey() {
+        val body = """{"courseId":10,"levelId":45,"type":"PRACTICE","title":"Ujian Bab 1","unitKind":"EXAM",
+            "exam":{"recordedScore":60,"attemptCount":2,"passed":true,"passingScore":70,"questionCount":10},"steps":[
+            {"position":1,"kind":"QUIZ","modeLabel":"UJIAN","title":null,"mascotMessage":"","content":{
+             "question":"Indonesia adalah negara hukum. Artinya…","category":"BASIC",
+             "options":[{"text":"Semua orang harus taat hukum"},{"text":"Hukum hanya berlaku di kota"}]}}]}"""
+        val lesson = json.decodeFromString<LessonDto>(body).toLesson()
+        assertEquals(UnitKind.EXAM, lesson.unitKind)
+        assertEquals(60, lesson.exam?.recordedScore)
+        assertEquals(10, lesson.exam?.questionCount)
+        val quiz = lesson.steps.single().content as StepContent.Quiz
+        assertTrue(quiz.options.none { it.correct })
+        assertNull(quiz.explanation)
+    }
+
+    @Test fun examRequestKeepsSkippedAnswersAsNull() {
+        val body = json.encodeToString(ExamSubmitRequest.serializer(), ExamSubmitRequest(listOf(2, null, 0), minutesSpent = 5))
+        assertEquals("""{"answers":[2,null,0],"minutesSpent":5}""", body)
+    }
+
+    @Test fun parsesExamResult() {
+        val body = """{"score":90,"correctCount":9,"total":10,"passingScore":70,"attemptNumber":2,"isFirstAttempt":false,
+            "recordedScore":60,"passed":true,"examPassed":true,"nextCourseUnlocked":true,"stars":3,"bestStars":3,
+            "review":[{"position":1,"selectedIndex":null,"correctIndex":0,"correct":false,"explanation":"Semua orang taat hukum."}],
+            "course":{"id":10,"number":1,"title":"t","progress":1,"unitLabel":"BAB 1","isCurrent":false,"levels":[]},
+            "progress":{"userName":"Budi","streakCount":7,"minutesStudied":6,"dailyGoalMinutes":10,"week":[],"currentCourseId":11,"currentUnitNumber":1}}"""
+        val r = json.decodeFromString<ExamResult>(body)
+        assertEquals(90, r.score)
+        assertEquals(60, r.recordedScore)
+        assertTrue(r.examPassed && r.nextCourseUnlocked)
+        assertNull(r.review.single().selectedIndex)
+        assertEquals(11, r.progress.currentCourseId)
     }
 }

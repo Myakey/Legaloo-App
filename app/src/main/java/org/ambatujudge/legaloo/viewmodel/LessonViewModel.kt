@@ -15,13 +15,17 @@ import org.ambatujudge.legaloo.data.Lesson
 import org.ambatujudge.legaloo.data.LevelType
 import org.ambatujudge.legaloo.data.Stars
 import org.ambatujudge.legaloo.data.StepContent
+import org.ambatujudge.legaloo.data.UnitKind
 import org.ambatujudge.legaloo.data.remote.ApiException
 import org.ambatujudge.legaloo.navigation.Routes
 import java.util.UUID
 import kotlin.math.roundToInt
 
-/** Stars shown on the result screen: [stars] for this play, [bestStars] kept on the level map. */
-data class LessonResult(val stars: Int, val bestStars: Int)
+/**
+ * Shown on the result screen: [stars] for this play, [bestStars] kept on the level map.
+ * [showsStars] is false for material units (INTRO, ILLUSTRATED, ADVANCED), which only say the unit is done.
+ */
+data class LessonResult(val stars: Int, val bestStars: Int, val showsStars: Boolean = true)
 
 data class LessonUiState(
     val lesson: Lesson? = null,
@@ -74,10 +78,18 @@ data class LessonUiState(
     /** PRACTICE: challenges right on the first try. */
     val correctCount: Int get() = firstTry.values.count { it }
 
+    /** Material units (1, 2, 4) only need finishing: no stars and no attempts sent. */
+    val isMaterialUnit: Boolean get() = lesson?.unitKind?.givesStars == false
+
     /** The stars this play earns, by the backend's rules. Shown if the server's number is missing. */
-    val localStars: Int get() = when (lesson?.type) {
-        LevelType.PRACTICE -> Stars.forPractice(correctCount, hintsUsed)
-        else -> Stars.forLesson(lessonAttempts, hintsUsed)
+    val localStars: Int get() = Stars.forLevel(lesson?.type ?: LevelType.LESSON, lesson?.unitKind, lessonAttempts, correctCount, hintsUsed)
+
+    /** The /complete body for this play: material units send no attempts, so the server gives 0 stars. */
+    fun completeRequest(minutesSpent: Int, clientId: String): CompleteRequest = when {
+        isMaterialUnit -> CompleteRequest(minutesSpent = minutesSpent, clientId = clientId)
+        lesson?.unitKind == UnitKind.QUIZ || lesson?.type == LevelType.PRACTICE ->
+            CompleteRequest(minutesSpent = minutesSpent, clientId = clientId, correctCount = correctCount, hintsUsed = hintsUsed)
+        else -> CompleteRequest(minutesSpent = minutesSpent, clientId = clientId, attempts = lessonAttempts, hintsUsed = hintsUsed)
     }
 
     private fun isCorrect(content: StepContent?, answer: Int): Boolean = when (content) {
@@ -169,16 +181,18 @@ class LessonViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         val s = _state.value
         if (s.isSubmitting) return
         val minutes = ((SystemClock.elapsedRealtime() - startedAt) / 60_000.0).roundToInt().coerceIn(1, 60)
-        val request = when (s.lesson?.type) {
-            LevelType.PRACTICE -> CompleteRequest(minutesSpent = minutes, clientId = clientId, correctCount = s.correctCount, hintsUsed = s.hintsUsed)
-            else -> CompleteRequest(minutesSpent = minutes, clientId = clientId, attempts = s.lessonAttempts, hintsUsed = s.hintsUsed)
-        }
+        val request = s.completeRequest(minutes, clientId)
         _state.update { it.copy(isSubmitting = true, submitError = null) }
         viewModelScope.launch {
             try {
                 val response = LegalooRepository.completeLevel(courseId, levelId, request)
-                val stars = response.stars.takeIf { it > 0 } ?: s.localStars
-                _state.update { it.copy(isSubmitting = false, result = LessonResult(stars, maxOf(response.bestStars, stars))) }
+                val result = if (s.isMaterialUnit) {
+                    LessonResult(stars = 0, bestStars = 0, showsStars = false)
+                } else {
+                    val stars = response.stars.takeIf { it > 0 } ?: s.localStars
+                    LessonResult(stars, maxOf(response.bestStars, stars))
+                }
+                _state.update { it.copy(isSubmitting = false, result = result) }
             } catch (e: ApiException) {
                 _state.update { it.copy(isSubmitting = false, submitError = e.detail) }
             }

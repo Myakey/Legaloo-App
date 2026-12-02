@@ -190,6 +190,17 @@ private fun StepView(step: LessonStep, selected: Int, checked: Boolean, onSelect
         is StepContent.Quiz -> StepQuiz(content, selected = selected, checked = checked, onSelect = onSelect)
         is StepContent.Drag -> DragQuizStep(content, droppedZone = selected, checked = checked, onDrop = onInteractiveAnswer)
         is StepContent.Spot -> SpotQuizStep(content, foundCount = selected, checked = checked, onFinish = onInteractiveAnswer, onHint = onHint)
+        // TODO(Prompt 3): real IMAGE (Coil) and CASE layouts. Plain text for now so the steps aren't blank.
+        is StepContent.Image -> {
+            step.title?.let { StepTitle(it) }
+            ContentCard { Text(content.caption.ifBlank { content.alt }, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface) }
+        }
+        is StepContent.Case -> {
+            step.title?.let { StepTitle(it) }
+            ContentCard {
+                Text((listOf(content.story) + content.analysis + content.solution).filter { it.isNotBlank() }.joinToString("\n\n"), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
     }
 }
 
@@ -353,41 +364,45 @@ private fun LessonResultView(result: org.ambatujudge.legaloo.viewmodel.LessonRes
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.weight(1f))
-        Text("LEVEL SELESAI!", style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)
+        Text(if (result.showsStars) "LEVEL SELESAI!" else "UNIT SELESAI!", style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(6.dp))
         Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center)
         Spacer(Modifier.height(24.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-            for (i in 0 until 3) {
-                val pop = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
-                LaunchedEffect(Unit) {
-                    kotlinx.coroutines.delay(250L + i * 220L)
-                    pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.4f, stiffness = 300f))
+        if (!result.showsStars) {
+            Text("Unit selesai! Lanjut ke unit berikutnya.", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center)
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                for (i in 0 until 3) {
+                    val pop = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+                    LaunchedEffect(Unit) {
+                        kotlinx.coroutines.delay(250L + i * 220L)
+                        pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.4f, stiffness = 300f))
+                    }
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription = null,
+                        tint = if (i < result.stars) StarGold else MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(if (i == 1) 84.dp else 68.dp)
+                            .graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+                    )
                 }
-                Icon(
-                    Icons.Filled.Star,
-                    contentDescription = null,
-                    tint = if (i < result.stars) StarGold else MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(if (i == 1) 84.dp else 68.dp)
-                        .graphicsLayer { scaleX = pop.value; scaleY = pop.value },
-                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                when (result.stars) {
+                    3 -> "Sempurna! Kamu dapat 3 bintang!"
+                    2 -> "Bagus! Kamu dapat 2 bintang."
+                    else -> "Kamu dapat ${result.stars} bintang. Coba lagi untuk bintang lebih banyak!"
+                },
+                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center,
+            )
+            if (result.bestStars > result.stars) {
+                Spacer(Modifier.height(6.dp))
+                Text("Rekor terbaikmu tetap ${result.bestStars} bintang.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            when (result.stars) {
-                3 -> "Sempurna! Kamu dapat 3 bintang!"
-                2 -> "Bagus! Kamu dapat 2 bintang."
-                else -> "Kamu dapat ${result.stars} bintang. Coba lagi untuk bintang lebih banyak!"
-            },
-            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center,
-        )
-        if (result.bestStars > result.stars) {
-            Spacer(Modifier.height(6.dp))
-            Text("Rekor terbaikmu tetap ${result.bestStars} bintang.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
         Spacer(Modifier.weight(1f))
-        Mascot(message = if (result.stars == 3) "Hebat sekali! Pak Singa bangga padamu!" else "Terus berlatih, kamu pasti bisa!")
+        Mascot(message = if (!result.showsStars) "Kerja bagus! Materinya sudah kamu pelajari." else if (result.stars == 3) "Hebat sekali! Pak Singa bangga padamu!" else "Terus berlatih, kamu pasti bisa!")
         Spacer(Modifier.height(20.dp))
         MaterialButton(
             text = "LANJUT",

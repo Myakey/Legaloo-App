@@ -13,6 +13,27 @@ object Stars {
     fun forPractice(correctCount: Int, hintsUsed: Int = 0): Int =
         capForHints(when { correctCount >= 3 -> 3; correctCount == 2 -> 2; else -> 1 }, hintsUsed)
 
+    /**
+     * A non-exam level's stars from one play. With a [unitKind], material units (INTRO, ILLUSTRATED, ADVANCED)
+     * give 0 and the quiz unit uses the PRACTICE rule. Old content without a unit falls back to its [type].
+     * The exam is graded by the server; see [forExam].
+     */
+    fun forLevel(type: LevelType, unitKind: UnitKind?, attempts: Int, correctCount: Int, hintsUsed: Int = 0): Int = when (unitKind) {
+        UnitKind.INTRO, UnitKind.ILLUSTRATED, UnitKind.ADVANCED -> 0
+        UnitKind.QUIZ -> forPractice(correctCount, hintsUsed)
+        UnitKind.EXAM -> 0
+        null -> if (type == LevelType.PRACTICE) forPractice(correctCount, hintsUsed) else forLesson(attempts, hintsUsed)
+    }
+
+    /** EXAM, from the first passing attempt's score: ≥ 90 → 3, ≥ 80 → 2, ≥ 70 → 1, not passed (or none) → 0. */
+    fun forExam(firstPassingScore: Int?): Int = when {
+        firstPassingScore == null -> 0
+        firstPassingScore >= 90 -> 3
+        firstPassingScore >= 80 -> 2
+        firstPassingScore >= 70 -> 1
+        else -> 0
+    }
+
     /** Using any hint caps a level at 2 stars. */
     private fun capForHints(stars: Int, hintsUsed: Int) = if (hintsUsed > 0) minOf(stars, 2) else stars
 }

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import org.ambatujudge.legaloo.data.remote.ApiClient
+import org.ambatujudge.legaloo.data.remote.ApiException
 
 /**
  * Courses and progress for the logged-in user, shared by every screen.
@@ -19,6 +20,10 @@ object LegalooRepository {
 
     private val _progress = MutableStateFlow<UserProgress?>(null)
     val progress: StateFlow<UserProgress?> = _progress.asStateFlow()
+
+    private val _lastExamResult = MutableStateFlow<ExamResult?>(null)
+    /** The latest graded exam, for the exam result screen. */
+    val lastExamResult: StateFlow<ExamResult?> = _lastExamResult.asStateFlow()
 
     suspend fun refreshCourses() {
         _courses.value = ApiClient.get<List<Course>>("/courses")
@@ -40,17 +45,40 @@ object LegalooRepository {
             "/courses/$courseId/levels/$levelId/complete",
             request.copy(minutesSpent = request.minutesSpent.coerceIn(0, 60)),
         )
-        _courses.update { list ->
-            if (list.none { it.id == result.course.id }) list + result.course
-            else list.map { if (it.id == result.course.id) result.course else it }
-        }
-        _progress.value = result.progress
+        applyUpdate(result.course, result.progress)
         return result
+    }
+
+    /**
+     * Sends a chapter exam to be graded (needs a connection: the answer key is server-only).
+     * [answers] holds one chosen option index per question, null when skipped.
+     * Passing can open the next chapter, so the whole course list is refreshed afterwards (best effort).
+     */
+    suspend fun submitExam(courseId: Int, levelId: Int, answers: List<Int?>, minutesSpent: Int): ExamResult {
+        val result = ApiClient.post<ExamSubmitRequest, ExamResult>(
+            "/courses/$courseId/levels/$levelId/exam",
+            ExamSubmitRequest(answers, minutesSpent.coerceIn(0, 60)),
+        )
+        applyUpdate(result.course, result.progress)
+        _lastExamResult.value = result
+        if (result.nextCourseUnlocked) {
+            try { refreshCourses() } catch (_: ApiException) { /* the map refreshes on its next screen entry */ }
+        }
+        return result
+    }
+
+    private fun applyUpdate(course: Course, progress: UserProgress) {
+        _courses.update { list ->
+            if (list.none { it.id == course.id }) list + course
+            else list.map { if (it.id == course.id) course else it }
+        }
+        _progress.value = progress
     }
 
     fun clear() {
         _courses.value = emptyList()
         _progress.value = null
+        _lastExamResult.value = null
     }
 }
 
@@ -65,12 +93,22 @@ internal data class LessonStepDto(
 )
 
 @Serializable
-internal data class LessonDto(val courseId: Int, val levelId: Int, val type: LevelType, val title: String, val steps: List<LessonStepDto>) {
+internal data class LessonDto(
+    val courseId: Int,
+    val levelId: Int,
+    val type: LevelType,
+    val title: String,
+    val steps: List<LessonStepDto>,
+    val unitKind: UnitKind? = null,
+    val exam: ExamInfo? = null,
+) {
     fun toLesson() = Lesson(
         courseId = courseId,
         levelId = levelId,
         type = type,
         title = title,
+        unitKind = unitKind,
+        exam = exam,
         steps = steps.sortedBy { it.position }.mapNotNull { step ->
             // Unknown kinds, content the app can't parse, and SPOT scenes it can't draw are skipped, never a crash.
             val content: StepContent = runCatching {
@@ -78,6 +116,10 @@ internal data class LessonDto(val courseId: Int, val levelId: Int, val type: Lev
                     "READ" -> ApiClient.json.decodeFromJsonElement(StepContent.Read.serializer(), step.content)
                     "EXAMPLES" -> ApiClient.json.decodeFromJsonElement(StepContent.Examples.serializer(), step.content)
                     "QUIZ" -> ApiClient.json.decodeFromJsonElement(StepContent.Quiz.serializer(), step.content)
+                    "IMAGE" -> ApiClient.json.decodeFromJsonElement(StepContent.Image.serializer(), step.content)
+                        .takeIf { it.imageUrl.isNotBlank() }
+                    "CASE" -> ApiClient.json.decodeFromJsonElement(StepContent.Case.serializer(), step.content)
+                        .takeIf { it.story.isNotBlank() }
                     "DRAG" -> ApiClient.json.decodeFromJsonElement(StepContent.Drag.serializer(), step.content)
                     "SPOT" -> ApiClient.json.decodeFromJsonElement(StepContent.Spot.serializer(), step.content)
                         .takeIf(SpotScenes::canDraw)

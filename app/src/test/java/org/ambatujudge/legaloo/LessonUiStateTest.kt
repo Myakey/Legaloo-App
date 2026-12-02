@@ -1,5 +1,6 @@
 package org.ambatujudge.legaloo
 
+import org.ambatujudge.legaloo.data.UnitKind
 import org.ambatujudge.legaloo.data.DragItem
 import org.ambatujudge.legaloo.data.DragZone
 import org.ambatujudge.legaloo.data.Lesson
@@ -96,5 +97,51 @@ class LessonUiStateTest {
         assertEquals(listOf(1, 1, 2, 3), (0..3).map { Stars.forPractice(it) })
         assertEquals(2, Stars.forPractice(3, hintsUsed = 2))
         assertEquals(1, Stars.forLesson(3, hintsUsed = 1))
+    }
+
+    // ---- Stars per unitKind ----
+
+    @Test fun materialUnitsGiveNoStarsAndSendNoAttempts() {
+        for (kind in listOf(UnitKind.INTRO, UnitKind.ILLUSTRATED, UnitKind.ADVANCED)) {
+            val s = LessonUiState(lesson = shortLesson.copy(unitKind = kind))
+            assertTrue(s.isMaterialUnit)
+            assertEquals(0, s.localStars)
+            val request = s.completeRequest(3, "id")
+            assertEquals(null, request.attempts)
+            assertEquals(null, request.correctCount)
+        }
+    }
+
+    @Test fun quizUnitUsesPracticeRule() {
+        val s = LessonUiState(lesson = shortLesson.copy(unitKind = UnitKind.QUIZ), firstTry = mapOf(1 to true, 2 to true, 3 to false))
+        assertFalse(s.isMaterialUnit)
+        assertEquals(2, s.localStars)
+        assertEquals(2, s.completeRequest(3, "id").correctCount)
+        assertEquals(null, s.completeRequest(3, "id").attempts)
+    }
+
+    @Test fun oldContentWithoutUnitKeepsTypeRule() {
+        val s = LessonUiState(lesson = shortLesson, attempts = mapOf(1 to 2))
+        assertFalse(s.isMaterialUnit)
+        assertEquals(2, s.localStars)
+        assertEquals(2, s.completeRequest(3, "id").attempts)
+    }
+
+    @Test fun unitStarRules() {
+        assertEquals(0, Stars.forLevel(LevelType.LESSON, UnitKind.INTRO, attempts = 1, correctCount = 0))
+        assertEquals(3, Stars.forLevel(LevelType.PRACTICE, UnitKind.QUIZ, attempts = 1, correctCount = 3))
+        assertEquals(2, Stars.forLevel(LevelType.PRACTICE, UnitKind.QUIZ, attempts = 1, correctCount = 3, hintsUsed = 1))
+        assertEquals(1, Stars.forLevel(LevelType.PRACTICE, UnitKind.QUIZ, attempts = 1, correctCount = 1))
+        assertEquals(3, Stars.forLevel(LevelType.LESSON, null, attempts = 1, correctCount = 0))
+    }
+
+    @Test fun examStarsFromFirstPassingScore() {
+        assertEquals(0, Stars.forExam(null))
+        assertEquals(0, Stars.forExam(60))
+        assertEquals(1, Stars.forExam(70))
+        assertEquals(2, Stars.forExam(80))
+        assertEquals(2, Stars.forExam(89))
+        assertEquals(3, Stars.forExam(90))
+        assertEquals(3, Stars.forExam(100))
     }
 }

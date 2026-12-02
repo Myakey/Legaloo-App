@@ -1,5 +1,7 @@
 package org.ambatujudge.legaloo.viewmodel
 
+import org.ambatujudge.legaloo.data.EducationLevel
+
 object AuthValidator {
     private val emailRegex = Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
     private val nameRegex = Regex("^[A-Za-z .'-]+$")
@@ -23,6 +25,8 @@ object AuthValidator {
         value.none { it.isLetter() } || value.none { it.isDigit() } -> "Kata sandi harus berisi huruf dan angka"
         else -> null
     }
+
+    fun educationLevel(value: EducationLevel?): String? = if (value == null) "Pilih jenjang pendidikanmu" else null
 
     fun password(value: String): String? = if (value.isEmpty()) "Kata sandi wajib diisi" else null
 }

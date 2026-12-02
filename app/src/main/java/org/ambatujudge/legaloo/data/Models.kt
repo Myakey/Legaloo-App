@@ -5,14 +5,38 @@ import kotlinx.serialization.Serializable
 @Serializable enum class LevelState { COMPLETED, ACTIVE, LOCKED }
 @Serializable enum class LevelType { LESSON, PRACTICE }
 
+/** The account's education level (jenjang). Chosen at registration and fixed after that. */
+@Serializable
+enum class EducationLevel(val label: String) {
+    SD("Sekolah Dasar"),
+    SMP("Sekolah Menengah Pertama"),
+    SMA("Sekolah Menengah Atas"),
+}
+
+/**
+ * What a level is within a chapter's 5 units. Material units (1, 2, 4) give no stars,
+ * unit 3 is a quiz with the PRACTICE rule, and unit 5 is the exam graded by the server.
+ */
+@Serializable
+enum class UnitKind {
+    INTRO, ILLUSTRATED, QUIZ, ADVANCED, EXAM;
+
+    /** Only the quiz and the exam give stars. */
+    val givesStars: Boolean get() = this == QUIZ || this == EXAM
+}
+
 @Serializable
 data class LevelNode(
     val id: Int,
     val type: LevelType,
     val state: LevelState,
     val title: String = "",
-    /** Best result, 1..3 once completed, 0 before. */
+    /** Best result, 1..3 once completed, 0 before. Always 0 for material units. */
     val stars: Int = 0,
+    /** Null for old content without units. */
+    val unitKind: UnitKind? = null,
+    /** EXAM only: the recorded score (the first attempt), null before any attempt. */
+    val examScore: Int? = null,
 )
 
 @Serializable
@@ -24,9 +48,13 @@ data class Course(
     val unitLabel: String,
     val isCurrent: Boolean,
     val levels: List<LevelNode>,
-    /** Sum of the levels' best stars; [maxStars] is 3 x levels. */
+    /** Sum of the levels' best stars; [maxStars] is 3 x levels that give stars (6 per chapter). */
     val stars: Int = 0,
     val maxStars: Int = 0,
+    /** "SD", "SMP" or "SMA"; null for old content. Kept as text so an unknown value can't break parsing. */
+    val educationLevel: String? = null,
+    val objectives: List<String> = emptyList(),
+    val legalBasis: List<String> = emptyList(),
     /** Every level is completed and the course has Judge cases. */
     val judgeUnlocked: Boolean = false,
     val judgeStars: Int = 0,
@@ -73,10 +101,22 @@ data class UserProgress(
 
 // ---- Auth ----
 
-@Serializable data class RegisterRequest(val name: String, val email: String, val password: String)
+@Serializable data class RegisterRequest(val name: String, val email: String, val password: String, val educationLevel: EducationLevel)
 @Serializable data class LoginRequest(val email: String, val password: String)
-@Serializable data class User(val id: String, val name: String, val email: String)
+/** [educationLevel] is null for accounts made before jenjang existed; they must pick one first. */
+@Serializable data class User(val id: String, val name: String, val email: String, val educationLevel: EducationLevel? = null)
 @Serializable data class AuthResponse(val token: String, val user: User)
+@Serializable data class EducationLevelRequest(val educationLevel: EducationLevel)
+
+/** `GET /me`. */
+@Serializable data class MeResponse(
+    val id: String,
+    val name: String,
+    val email: String,
+    val educationLevel: EducationLevel? = null,
+    val dailyGoalMinutes: Int = 0,
+    val role: String = "",
+)
 
 // ---- Level completion ----
 
@@ -97,26 +137,56 @@ data class UserProgress(
 
 // ---- Lesson ----
 
-/** A lesson with its steps already parsed by `kind`. Steps of an unknown kind are dropped. */
-data class Lesson(val courseId: Int, val levelId: Int, val type: LevelType, val title: String, val steps: List<LessonStep>)
+/**
+ * A lesson with its steps already parsed by `kind`. Steps of an unknown kind are dropped.
+ * [exam] is set for EXAM levels, whose quiz options come without `correct` (the key stays on the server).
+ */
+data class Lesson(
+    val courseId: Int,
+    val levelId: Int,
+    val type: LevelType,
+    val title: String,
+    val steps: List<LessonStep>,
+    val unitKind: UnitKind? = null,
+    val exam: ExamInfo? = null,
+)
+
+/** Exam state of an EXAM level. [recordedScore] is the first attempt and never changes. */
+@Serializable data class ExamInfo(
+    val recordedScore: Int? = null,
+    val attemptCount: Int = 0,
+    val passed: Boolean = false,
+    val passingScore: Int = 70,
+    val questionCount: Int = 0,
+)
 
 data class LessonStep(val modeLabel: String, val title: String?, val mascotMessage: String, val content: StepContent)
 
 sealed interface StepContent {
-    @Serializable data class Read(val paragraphs: List<String> = emptyList()) : StepContent
+    @Serializable data class Read(val paragraphs: List<String> = emptyList(), val keyPoints: List<String> = emptyList()) : StepContent
+
+    /** An illustration (`IMAGE`), loaded from [imageUrl]. [alt] is the description for screen readers. */
+    @Serializable data class Image(val imageUrl: String, val caption: String = "", val alt: String = "") : StepContent
+
+    /** A worked case (`CASE`): the story, the analysis points, then the solution. */
+    @Serializable data class Case(val story: String, val analysis: List<String> = emptyList(), val solution: String = "") : StepContent
     @Serializable data class Examples(val examples: List<Example> = emptyList()) : StepContent
     @Serializable data class Quiz(
         val question: String,
         val options: List<QuizOption>,
         val feedbackCorrect: String = "",
         val feedbackWrong: String = "",
+        /** BASIC, ILLUSTRATION or ANALYSIS. */
+        val category: String? = null,
+        val imageUrl: String? = null,
+        /** Why the right answer is right. Not sent for exam questions before they are graded. */
+        val explanation: String? = null,
     ) : StepContent
 
     /**
      * Interactive question: drag [item] onto one of [zones]. The zone's [DragZone.reaction] picks the animation
      * that plays after the drop. [scene] picks the background drawn by the app (e.g. "CROSSING_STREET").
      * All coordinates are fractions (0..1) of the scene; item start is its feet (bottom-center).
-     * Not sent by the backend yet; the app supports it ahead of time.
      */
     @Serializable data class Drag(
         val question: String,
@@ -160,4 +230,41 @@ sealed interface StepContent {
 }
 
 @Serializable data class Example(val label: String, val tone: String, val caption: String, val illustration: String? = null)
-@Serializable data class QuizOption(val text: String, val correct: Boolean)
+/** [correct] is missing for exam questions, so it defaults to false. */
+@Serializable data class QuizOption(val text: String, val correct: Boolean = false)
+
+// ---- Chapter exam (unit 5) ----
+
+/** One answer per question, in order: the chosen option index, or null when skipped. */
+@Serializable data class ExamSubmitRequest(val answers: List<Int?>, val minutesSpent: Int = 0)
+
+/**
+ * The graded exam. [score] is this attempt; [recordedScore] is the first attempt (it never changes).
+ * [examPassed] is true once any attempt reached [passingScore], which opens the next chapter.
+ * [stars] come from the first passing attempt and stay fixed; [bestStars] is what the level map shows.
+ */
+@Serializable data class ExamResult(
+    val score: Int,
+    val correctCount: Int,
+    val total: Int,
+    val passingScore: Int = 70,
+    val attemptNumber: Int = 1,
+    val isFirstAttempt: Boolean = false,
+    val recordedScore: Int,
+    val passed: Boolean,
+    val examPassed: Boolean,
+    val nextCourseUnlocked: Boolean = false,
+    val stars: Int = 0,
+    val bestStars: Int = 0,
+    val review: List<ExamReviewItem> = emptyList(),
+    val course: Course,
+    val progress: UserProgress,
+)
+
+@Serializable data class ExamReviewItem(
+    val position: Int,
+    val selectedIndex: Int? = null,
+    val correctIndex: Int,
+    val correct: Boolean,
+    val explanation: String? = null,
+)

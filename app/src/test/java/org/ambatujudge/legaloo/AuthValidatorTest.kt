@@ -1,5 +1,6 @@
 package org.ambatujudge.legaloo
 
+import org.ambatujudge.legaloo.data.EducationLevel
 import org.ambatujudge.legaloo.viewmodel.AuthValidator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -29,5 +30,11 @@ class AuthValidatorTest {
         assertEquals("Kata sandi harus berisi huruf dan angka", AuthValidator.newPassword("abcdefgh"))
         assertNull(AuthValidator.newPassword("legaloo123"))
         assertNull(AuthValidator.password("x"))
+    }
+
+    @Test
+    fun education_level_rules() {
+        assertEquals("Pilih jenjang pendidikanmu", AuthValidator.educationLevel(null))
+        assertNull(AuthValidator.educationLevel(EducationLevel.SMP))
     }
 }
