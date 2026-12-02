@@ -8,6 +8,7 @@ object Routes {
     const val COURSES = "courses"
     const val CHAT = "chat"
     const val PROFILE = "profile"
+    const val LEADERBOARD = "leaderboard"
     /** Older accounts without a jenjang pick one here before anything else. */
     const val EDUCATION_LEVEL = "education_level"
     const val COURSE_ID_ARG = "courseId"

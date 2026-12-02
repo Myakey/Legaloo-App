@@ -94,6 +94,21 @@ object LegalooRepository {
         return result
     }
 
+    /** `GET /leaderboard` (top 20 + my position). Online only; the response is saved for [cachedLeaderboard]. */
+    suspend fun getLeaderboard(): CachedLeaderboard {
+        val board = ApiClient.get<Leaderboard>("/leaderboard")
+        val now = System.currentTimeMillis()
+        SessionStore.saveLeaderboard(ApiClient.json.encodeToString(Leaderboard.serializer(), board), now)
+        return CachedLeaderboard(board, now)
+    }
+
+    /** The last leaderboard saved on this device, or null. */
+    fun cachedLeaderboard(): CachedLeaderboard? {
+        val (json, savedAt) = SessionStore.leaderboardJson() ?: return null
+        val board = runCatching { ApiClient.json.decodeFromString(Leaderboard.serializer(), json) }.getOrNull() ?: return null
+        return CachedLeaderboard(board, savedAt)
+    }
+
     /** Token Hakim ran out: show 0 right away, before the next progress refresh. */
     fun markNoTokens() = _progress.update { it?.copy(tokensLeft = 0) }
 

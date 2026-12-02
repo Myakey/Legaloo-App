@@ -41,7 +41,7 @@ import org.ambatujudge.legaloo.ui.theme.LocalExtraColors
 import org.ambatujudge.legaloo.viewmodel.HomeViewModel
 
 @Composable
-fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onReminderClick: () -> Unit = {}, modifier: Modifier = Modifier) {
+fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onReminderClick: () -> Unit = {}, onLeaderboardClick: () -> Unit = {}, modifier: Modifier = Modifier) {
     val loaded by viewModel.progress.collectAsState()
     val courses by viewModel.courses.collectAsState()
     val error by viewModel.error.collectAsState()
@@ -89,10 +89,12 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
         Spacer(Modifier.height(12.dp))
         LegalooCard {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                // Tapping the stars opens the leaderboard.
+                Column(Modifier.weight(1f).clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "Lihat peringkat") { onLeaderboardClick() }) {
                     Text("BINTANG", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(6.dp))
                     Text("⭐ ${progress.totalStars}", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                    Text("Lihat peringkat ›", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
                 Column(Modifier.weight(1f)) {
                     Text("TOKEN HAKIM", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)

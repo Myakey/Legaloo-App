@@ -318,3 +318,19 @@ sealed interface StepContent {
 )
 
 @Serializable data class KeyPointResult(val text: String, val covered: Boolean)
+
+// ---- Leaderboard ----
+
+/** One global, all-time board by total stars. Names are "Budi S." (first name + initial), never email or photo. */
+@Serializable data class Leaderboard(val entries: List<LeaderboardEntry> = emptyList(), val me: LeaderboardMe)
+
+@Serializable data class LeaderboardEntry(val rank: Int, val displayName: String, val totalStars: Int, val isMe: Boolean = false)
+
+/** [rank] is null until the user has a first star. */
+@Serializable data class LeaderboardMe(val rank: Int? = null, val displayName: String, val totalStars: Int = 0) {
+    /** Ranked, but not in the top list: shown below it. */
+    fun isOutside(entries: List<LeaderboardEntry>): Boolean = rank != null && entries.none { it.isMe }
+}
+
+/** The last board the app got, kept for offline viewing. [savedAt] is epoch millis. */
+data class CachedLeaderboard(val board: Leaderboard, val savedAt: Long)

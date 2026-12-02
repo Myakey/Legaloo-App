@@ -13,6 +13,7 @@ import org.ambatujudge.legaloo.ui.screens.CourseContentScreen
 import org.ambatujudge.legaloo.ui.screens.EducationLevelScreen
 import org.ambatujudge.legaloo.ui.screens.ExamResultScreen
 import org.ambatujudge.legaloo.ui.screens.JudgeScreen
+import org.ambatujudge.legaloo.ui.screens.LeaderboardScreen
 import org.ambatujudge.legaloo.ui.screens.CourseListScreen
 import org.ambatujudge.legaloo.ui.screens.HomeScreen
 import org.ambatujudge.legaloo.ui.screens.LessonScreen
@@ -39,7 +40,11 @@ fun AppNavGraph(navController: NavHostController, courseViewModel: CourseViewMod
                 viewModel = homeViewModel,
                 onContinueClick = { id -> navController.navigate(Routes.courseContent(id)) },
                 onReminderClick = { navController.navigate(Routes.REMINDER) },
+                onLeaderboardClick = { navController.navigate(Routes.LEADERBOARD) },
             )
+        }
+        composable(Routes.LEADERBOARD) {
+            LeaderboardScreen(viewModel = viewModel(), onBack = { navController.popBackStack() })
         }
         composable(Routes.EDUCATION_LEVEL) {
             EducationLevelScreen(viewModel = viewModel(), onDone = {

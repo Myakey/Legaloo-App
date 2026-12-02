@@ -14,6 +14,8 @@ object SessionStore {
     private const val KEY_NAME = "user_name"
     private const val KEY_EMAIL = "user_email"
     private const val KEY_EDUCATION_LEVEL = "education_level"
+    private const val KEY_LEADERBOARD = "leaderboard_json"
+    private const val KEY_LEADERBOARD_AT = "leaderboard_at"
 
     private var prefs: SharedPreferences? = null
 
@@ -48,6 +50,17 @@ object SessionStore {
             ?.putString(KEY_EMAIL, auth.user.email)
             ?.putString(KEY_EDUCATION_LEVEL, auth.user.educationLevel?.name)
             ?.apply()
+    }
+
+    /** The last leaderboard response (raw JSON) and when it was saved. Cleared on logout with everything else. */
+    fun saveLeaderboard(json: String, savedAt: Long) {
+        prefs?.edit()?.putString(KEY_LEADERBOARD, json)?.putLong(KEY_LEADERBOARD_AT, savedAt)?.apply()
+    }
+
+    fun leaderboardJson(): Pair<String, Long>? {
+        val p = prefs ?: return null
+        val json = p.getString(KEY_LEADERBOARD, null) ?: return null
+        return json to p.getLong(KEY_LEADERBOARD_AT, 0L)
     }
 
     fun updateEducationLevel(level: EducationLevel?) {
