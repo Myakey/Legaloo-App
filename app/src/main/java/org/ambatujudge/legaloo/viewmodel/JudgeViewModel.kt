@@ -118,7 +118,7 @@ internal fun JudgeUiState.applyResponse(response: JudgeAnswerResponse): JudgeUiS
     message = null,
 )
 
-/** No connection for a verdict-only play: grade it here. It isn't saved yet (sync comes with offline mode). */
+/** No connection for a verdict-only play: grade it here; the verdict waits in the sync queue ([JudgeOutcome.saved] false). */
 internal fun JudgeUiState.localVerdictOnly(): JudgeUiState {
     val stars = Stars.forJudgeVerdictOnly(verdictCorrect)
     return copy(
@@ -129,7 +129,7 @@ internal fun JudgeUiState.localVerdictOnly(): JudgeUiState {
             bestStars = maxOf(current?.bestStars ?: 0, stars),
             verdictCorrect = verdictCorrect,
             graded = false,
-            note = "Kamu sedang offline, jadi hasil ini belum tersimpan. Main lagi saat online untuk menyimpan bintangnya.",
+            note = "Kamu sedang offline. Putusanmu tersimpan di perangkat dan dikirim otomatis saat online. Main lagi saat online dengan alasan untuk bintang lebih banyak.",
             saved = false,
         ),
     )
@@ -188,8 +188,16 @@ class JudgeViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     fun sendVerdictOnly() {
         val s = _state.value
         if (s.phase != JudgePhase.VERDICT_CHECKED) return
-        if (s.offline) return _state.update { it.localVerdictOnly() }
+        if (s.offline) return queueOffline()
         send(JudgeAnswerRequest(s.verdict, JudgeMode.VERDICT_ONLY))
+    }
+
+    /** Offline verdict-only: graded here, queued for `/sync`. */
+    private fun queueOffline() {
+        val s = _state.value
+        val caseId = s.caseId ?: return
+        _state.update { it.localVerdictOnly() }
+        viewModelScope.launch { LegalooRepository.queueJudgeVerdict(caseId, s.verdict) }
     }
 
     /** Main lagi: the same case from the start (stars keep the best). */
@@ -204,6 +212,7 @@ class JudgeViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
                 _state.update { it.applyResponse(response) }
             } catch (e: ApiException) {
                 if (e.status == 403 && e.field == "tokens") LegalooRepository.markNoTokens()
+                if (e.status == 0 && request.mode == JudgeMode.VERDICT_ONLY) LegalooRepository.queueJudgeVerdict(caseId, request.verdict)
                 _state.update { it.applyError(e, request.mode) }
             }
         }

@@ -33,6 +33,23 @@ object ApiClient {
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    // Judge grading can take up to ~45 s when the AI falls back to other models.
+    private val slowHttp = http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
+
+    /** A GET that may answer 304. [etag] is the header as received (e.g. `W/"3f2a"`), sent back as If-None-Match. */
+    data class Conditional(val notModified: Boolean, val body: String, val etag: String?)
+
+    suspend fun getConditional(path: String, etag: String?): Conditional {
+        val (code, text, newEtag) = call("GET", path, null, auth = true, headers = etag?.let { mapOf("If-None-Match" to it) }.orEmpty())
+        if (code == 304) return Conditional(true, "", etag)
+        if (code in 200..299) return Conditional(false, text, newEtag)
+        throw failure(code, text, auth = true)
+    }
+
+    /** POST with the long read timeout (Judge grading). */
+    suspend inline fun <reified B, reified T> postSlow(path: String, body: B): T =
+        decode(execute("POST", path, json.encodeToString(body), auth = true, slow = true))
+
     suspend inline fun <reified T> get(path: String, auth: Boolean = true): T =
         decode(execute("GET", path, null, auth))
 
@@ -55,21 +72,31 @@ object ApiClient {
      * A 401 on an authenticated request ends the session (see [SessionStore.expire]).
      */
     @PublishedApi
-    internal suspend fun execute(method: String, path: String, body: String?, auth: Boolean): String = withContext(Dispatchers.IO) {
+    internal suspend fun execute(method: String, path: String, body: String?, auth: Boolean, slow: Boolean = false): String {
+        val (code, text) = call(method, path, body, auth, slow = slow)
+        if (code in 200..299) return text
+        throw failure(code, text, auth)
+    }
+
+    private suspend fun call(
+        method: String, path: String, body: String?, auth: Boolean,
+        headers: Map<String, String> = emptyMap(), slow: Boolean = false,
+    ): Triple<Int, String, String?> = withContext(Dispatchers.IO) {
         val builder = Request.Builder()
             .url(BASE_URL + path)
             .method(method, body?.toRequestBody(jsonMedia))
         if (auth) SessionStore.token?.let { builder.header("Authorization", "Bearer $it") }
-
-        val (code, text) = try {
-            http.newCall(builder.build()).execute().use { it.code to it.body?.string().orEmpty() }
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        try {
+            (if (slow) slowHttp else http).newCall(builder.build()).execute().use { Triple(it.code, it.body?.string().orEmpty(), it.header("ETag")) }
         } catch (e: IOException) {
             throw ApiException(0, NETWORK_ERROR)
         }
-        if (code in 200..299) return@withContext text
+    }
 
+    private fun failure(code: Int, text: String, auth: Boolean): ApiException {
         if (code == 401 && auth) SessionStore.expire()
         val error = runCatching { json.decodeFromString<ApiError>(text) }.getOrNull()
-        throw ApiException(code, error?.detail ?: "Terjadi kesalahan ($code). Coba lagi nanti.", error?.field)
+        return ApiException(code, error?.detail ?: "Terjadi kesalahan ($code). Coba lagi nanti.", error?.field)
     }
 }

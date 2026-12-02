@@ -454,6 +454,13 @@ private fun LessonResultView(result: org.ambatujudge.legaloo.viewmodel.LessonRes
                 Text("Rekor terbaikmu tetap ${result.bestStars} bintang.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if (result.queued) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Kamu sedang offline. Hasilnya tersimpan di perangkat dan dikirim otomatis saat online.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
+        }
         Spacer(Modifier.weight(1f))
         Mascot(message = if (!result.showsStars) "Kerja bagus! Materinya sudah kamu pelajari." else if (result.stars == 3) "Hebat sekali! Pak Singa bangga padamu!" else "Terus berlatih, kamu pasti bisa!")
         Spacer(Modifier.height(20.dp))

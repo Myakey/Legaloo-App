@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.ambatujudge.legaloo.data.CompleteRequest
+import org.ambatujudge.legaloo.data.CompleteResponse
 import org.ambatujudge.legaloo.data.LegalooRepository
 import org.ambatujudge.legaloo.data.Lesson
 import org.ambatujudge.legaloo.data.LevelType
@@ -25,7 +26,20 @@ import kotlin.math.roundToInt
  * Shown on the result screen: [stars] for this play, [bestStars] kept on the level map.
  * [showsStars] is false for material units (INTRO, ILLUSTRATED, ADVANCED), which only say the unit is done.
  */
-data class LessonResult(val stars: Int, val bestStars: Int, val showsStars: Boolean = true)
+data class LessonResult(val stars: Int, val bestStars: Int, val showsStars: Boolean = true, val queued: Boolean = false)
+
+/**
+ * The result screen from the server's answer, or from the app's own star rules when the result was queued offline
+ * ([response] null). [knownBest] is the level's best stars on the map before this play.
+ */
+internal fun lessonResult(state: LessonUiState, response: CompleteResponse?, knownBest: Int): LessonResult = when {
+    state.isMaterialUnit -> LessonResult(stars = 0, bestStars = 0, showsStars = false, queued = response == null)
+    response == null -> LessonResult(state.localStars, maxOf(knownBest, state.localStars), queued = true)
+    else -> {
+        val stars = response.stars.takeIf { it > 0 } ?: state.localStars
+        LessonResult(stars, maxOf(response.bestStars, stars))
+    }
+}
 
 data class LessonUiState(
     val lesson: Lesson? = null,
@@ -258,14 +272,10 @@ class LessonViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         _state.update { it.copy(isSubmitting = true, submitError = null) }
         viewModelScope.launch {
             try {
-                val response = LegalooRepository.completeLevel(courseId, levelId, request)
-                val result = if (s.isMaterialUnit) {
-                    LessonResult(stars = 0, bestStars = 0, showsStars = false)
-                } else {
-                    val stars = response.stars.takeIf { it > 0 } ?: s.localStars
-                    LessonResult(stars, maxOf(response.bestStars, stars))
-                }
-                _state.update { it.copy(isSubmitting = false, result = result) }
+                val knownBest = LegalooRepository.courses.value.firstOrNull { it.id == courseId }?.levels?.firstOrNull { it.id == levelId }?.stars ?: 0
+                // Null when offline: the result waits in the sync queue and the app's star rules are shown.
+                val response = LegalooRepository.completeLevel(courseId, levelId, request, localStars = s.localStars)
+                _state.update { it.copy(isSubmitting = false, result = lessonResult(s, response, knownBest)) }
             } catch (e: ApiException) {
                 _state.update { it.copy(isSubmitting = false, submitError = e.detail) }
             }

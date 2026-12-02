@@ -28,7 +28,13 @@ class HomeViewModel : ViewModel() {
         if (_isLoading.value) return
         _isLoading.value = true
         _error.value = null
+        // App start / after login: the offline bundle (304 when unchanged). Best effort, never blocks Home.
         viewModelScope.launch {
+            try { LegalooRepository.refreshContentIfNeeded() } catch (_: ApiException) { }
+        }
+        viewModelScope.launch {
+            // Results played offline go first, so the map and stars below include them.
+            try { LegalooRepository.syncPending() } catch (_: ApiException) { }
             try {
                 coroutineScope {
                     val p = async { LegalooRepository.refreshProgress() }

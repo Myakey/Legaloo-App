@@ -8,16 +8,45 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import org.ambatujudge.legaloo.data.remote.ApiClient
 import org.ambatujudge.legaloo.data.remote.ApiException
+import org.ambatujudge.legaloo.data.local.CacheEntity
+import org.ambatujudge.legaloo.data.local.ContentBundleEntity
+import org.ambatujudge.legaloo.data.local.LocalDao
+import org.ambatujudge.legaloo.data.local.LocalStore
+import org.ambatujudge.legaloo.data.local.PendingEventEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
 
-/**
- * Courses and progress for the logged-in user, shared by every screen.
- * The server computes level states, so this is refreshed on screen entry rather than cached.
- * All suspend functions throw [org.ambatujudge.legaloo.data.remote.ApiException] on failure.
- */
+private const val KEY_COURSES = "courses"
+private const val KEY_PROGRESS = "progress"
+
 /** Longest Judge reasoning the app sends (the server also limits it). */
 const val JUDGE_REASONING_MAX = 500
 
+/**
+ * Courses and progress for the logged-in user, shared by every screen.
+ * The server computes level states, so they are refreshed on screen entry. Offline, the last server copy
+ * (Room) plus the results waiting in the sync queue are shown instead, and lessons come from the `/content` bundle.
+ * All suspend functions throw [org.ambatujudge.legaloo.data.remote.ApiException] on failure.
+ */
 object LegalooRepository {
+    /** Prefetches pictures into Coil's disk cache. Set by the activity (it needs a Context). */
+    var imagePrefetcher: ((List<String>) -> Unit)? = null
+
+    /** Something was queued for `/sync`: the activity schedules the sync worker. */
+    var onQueued: (() -> Unit)? = null
+
+    private val dao: LocalDao? get() = LocalStore.dao
+    private val json get() = ApiClient.json
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val coursesSerializer = ListSerializer(Course.serializer())
+
+    @Volatile private var bundle: ContentBundle? = null
+    @Volatile private var contentChecked = false
+
     private val _courses = MutableStateFlow<List<Course>>(emptyList())
     val courses: StateFlow<List<Course>> = _courses.asStateFlow()
 
@@ -32,28 +61,150 @@ object LegalooRepository {
     var lastExamQuestions: List<StepContent.Quiz> = emptyList()
         private set
 
+    /** `GET /courses`; offline, the last copy plus unsynced results. Throws only when there is no copy either. */
     suspend fun refreshCourses() {
-        _courses.value = ApiClient.get<List<Course>>("/courses")
+        try {
+            val list = ApiClient.get<List<Course>>("/courses")
+            dao?.saveCache(CacheEntity(KEY_COURSES, json.encodeToString(coursesSerializer, list), System.currentTimeMillis()))
+            _courses.value = withPending(list)
+        } catch (e: ApiException) {
+            val cached = if (e.status == 0) cached(KEY_COURSES, coursesSerializer) else null
+            _courses.value = withPending(cached ?: throw e)
+        }
     }
 
+    /** `GET /me/progress`; offline, the last copy. */
     suspend fun refreshProgress() {
-        _progress.value = ApiClient.get<UserProgress>("/me/progress")
+        try {
+            val p = ApiClient.get<UserProgress>("/me/progress")
+            saveProgress(p)
+            _progress.value = p
+        } catch (e: ApiException) {
+            _progress.value = (if (e.status == 0) cached(KEY_PROGRESS, UserProgress.serializer()) else null) ?: throw e
+        }
     }
 
-    suspend fun getLesson(courseId: Int, levelId: Int): Lesson =
+    /**
+     * The lesson from the server; offline, from the `/content` bundle. Exams are never played from the bundle
+     * (their answer key is server-only, so they need a connection anyway).
+     */
+    suspend fun getLesson(courseId: Int, levelId: Int): Lesson = try {
         ApiClient.get<LessonDto>("/courses/$courseId/levels/$levelId/lesson").toLesson()
+    } catch (e: ApiException) {
+        if (e.status != 0) throw e
+        val level = loadBundle()?.level(courseId, levelId)
+        if (level == null || level.unitKind == UnitKind.EXAM) throw e
+        level.toLessonDto(courseId).toLesson()
+    }
 
     /**
      * Reports a finished level and updates the course map and home screen from the response.
-     * Resending the same [CompleteRequest.clientId] after a failure is applied once by the server.
+     * Without a connection the result is queued for `/sync` (same [CompleteRequest.clientId], so it can't count twice)
+     * and the map is updated locally; then null is returned and the caller shows [localStars].
      */
-    suspend fun completeLevel(courseId: Int, levelId: Int, request: CompleteRequest): CompleteResponse {
-        val result = ApiClient.post<CompleteRequest, CompleteResponse>(
-            "/courses/$courseId/levels/$levelId/complete",
-            request.copy(minutesSpent = request.minutesSpent.coerceIn(0, 60)),
+    suspend fun completeLevel(courseId: Int, levelId: Int, request: CompleteRequest, localStars: Int = 0): CompleteResponse? {
+        val body = request.copy(minutesSpent = request.minutesSpent.coerceIn(0, 60))
+        return try {
+            val result = ApiClient.post<CompleteRequest, CompleteResponse>("/courses/$courseId/levels/$levelId/complete", body)
+            applyUpdate(result.course, result.progress)
+            result
+        } catch (e: ApiException) {
+            val store = dao
+            if (e.status != 0 || store == null) throw e
+            val event = SyncEvent.levelComplete(courseId, levelId, body, playedAtNow())
+            store.enqueue(
+                PendingEventEntity(
+                    clientId = event.clientId, type = event.type, playedAt = event.playedAt,
+                    json = json.encodeToString(SyncEvent.serializer(), event),
+                    courseId = courseId, levelId = levelId, stars = localStars, createdAt = System.currentTimeMillis(),
+                ),
+            )
+            _courses.value = withPending(_courses.value)
+            onQueued?.invoke()
+            null
+        }
+    }
+
+    /** A Judge verdict played offline: queued for `/sync` (verdict only, at most 1 star). */
+    suspend fun queueJudgeVerdict(caseId: Int, verdict: Int, clientId: String = java.util.UUID.randomUUID().toString()): Boolean {
+        val store = dao ?: return false
+        val event = SyncEvent.judgeVerdict(clientId, caseId, verdict, playedAtNow())
+        store.enqueue(
+            PendingEventEntity(
+                clientId = clientId, type = event.type, playedAt = event.playedAt,
+                json = json.encodeToString(SyncEvent.serializer(), event), createdAt = System.currentTimeMillis(),
+            ),
         )
-        applyUpdate(result.course, result.progress)
-        return result
+        onQueued?.invoke()
+        return true
+    }
+
+    /**
+     * Sends the queue to `POST /sync`, oldest first, [SYNC_BATCH] at a time. Every answered event leaves the queue
+     * (APPLIED, DUPLICATE, REJECTED), and courses/progress are replaced by the server's. Returns how many are left.
+     * Throws [ApiException] when the server can't be reached (the worker retries later).
+     */
+    suspend fun syncPending(): Int {
+        val store = dao ?: return 0
+        while (true) {
+            val batch = store.pending().take(SYNC_BATCH)
+            if (batch.isEmpty()) return 0
+            val events = batch.mapNotNull { runCatching { json.decodeFromString(SyncEvent.serializer(), it.json) }.getOrNull() }
+            val unreadable = batch.map { it.clientId } - events.map { it.clientId }.toSet()
+            if (unreadable.isNotEmpty()) store.remove(unreadable)
+            if (events.isEmpty()) continue
+            val response = ApiClient.post<SyncRequest, SyncResponse>("/sync", SyncRequest(events))
+            val done = answeredIds(response.results)
+            store.remove(done)
+            store.saveCache(CacheEntity(KEY_COURSES, json.encodeToString(coursesSerializer, response.courses), System.currentTimeMillis()))
+            saveProgress(response.progress)
+            _courses.value = withPending(response.courses)
+            _progress.value = response.progress
+            if (done.isEmpty()) return store.pendingCount() // nothing moved: stop instead of looping
+        }
+    }
+
+    suspend fun pendingCount(): Int = dao?.pendingCount() ?: 0
+
+    /** `GET /content` once per session (app start, login): a 304 keeps the stored bundle. Pictures are prefetched. */
+    suspend fun refreshContentIfNeeded() {
+        if (contentChecked) return
+        refreshContent()
+        contentChecked = true
+    }
+
+    suspend fun refreshContent() {
+        val store = dao ?: return
+        val stored = store.bundle()
+        val answer = ApiClient.getConditional("/content", stored?.etag?.takeIf { stored.json.isNotEmpty() })
+        val fresh = if (answer.notModified) loadBundle() else {
+            val parsed = json.decodeFromString(ContentBundle.serializer(), answer.body)
+            store.saveBundle(ContentBundleEntity(version = parsed.version, etag = answer.etag, json = answer.body, savedAt = System.currentTimeMillis()))
+            bundle = parsed
+            parsed
+        }
+        fresh?.imageUrls()?.takeIf { it.isNotEmpty() }?.let { imagePrefetcher?.invoke(it) }
+    }
+
+    private suspend fun loadBundle(): ContentBundle? {
+        bundle?.let { return it }
+        val stored = dao?.bundle() ?: return null
+        return runCatching { json.decodeFromString(ContentBundle.serializer(), stored.json) }.getOrNull()?.also { bundle = it }
+    }
+
+    /** The server copy with the unsynced level results laid over it. */
+    private suspend fun withPending(courses: List<Course>): List<Course> {
+        val pending = dao?.pending().orEmpty()
+            .filter { it.type == SyncEvent.LEVEL_COMPLETE && it.courseId != null && it.levelId != null }
+            .map { PendingLevel(it.courseId!!, it.levelId!!, it.stars) }
+        return mergeOffline(courses, pending)
+    }
+
+    private suspend fun <T> cached(key: String, serializer: KSerializer<T>): T? =
+        dao?.cache(key)?.let { runCatching { json.decodeFromString(serializer, it.json) }.getOrNull() }
+
+    private suspend fun saveProgress(p: UserProgress) {
+        dao?.saveCache(CacheEntity(KEY_PROGRESS, json.encodeToString(UserProgress.serializer(), p), System.currentTimeMillis()))
     }
 
     /**
@@ -75,9 +226,16 @@ object LegalooRepository {
         return result
     }
 
-    /** The Judge cases of a chapter. 404/403 until the chapter is finished. Needs a connection. */
-    suspend fun getJudgeCases(courseId: Int): List<JudgeCase> =
-        ApiClient.get<JudgeCourse>("/courses/$courseId/judge").cases.filter { it.options.size >= 2 && it.correctIndex >= 0 }.sortedBy { it.position }
+    /** The Judge cases of a chapter. 404/403 until the chapter is finished. Offline, from the bundle (verdict only). */
+    suspend fun getJudgeCases(courseId: Int): List<JudgeCase> {
+        val cases = try {
+            ApiClient.get<JudgeCourse>("/courses/$courseId/judge").cases
+        } catch (e: ApiException) {
+            if (e.status != 0) throw e
+            loadBundle()?.judgeCases(courseId)?.takeIf { it.isNotEmpty() } ?: throw e
+        }
+        return cases.filter { it.options.size >= 2 && it.correctIndex >= 0 }.sortedBy { it.position }
+    }
 
     /**
      * Sends a Judge answer. FULL costs 1 token (403 with field "tokens" when none are left); the token count in
@@ -85,7 +243,7 @@ object LegalooRepository {
      */
     suspend fun answerJudge(caseId: Int, request: JudgeAnswerRequest): JudgeAnswerResponse {
         val body = request.copy(reasoning = request.reasoning?.trim()?.take(JUDGE_REASONING_MAX))
-        val result = ApiClient.post<JudgeAnswerRequest, JudgeAnswerResponse>("/judge/$caseId/answer", body)
+        val result = ApiClient.postSlow<JudgeAnswerRequest, JudgeAnswerResponse>("/judge/$caseId/answer", body)
         _progress.update { it?.copy(tokensLeft = result.tokensLeft, tokensMax = result.tokensMax) }
         try {
             refreshProgress()
@@ -120,7 +278,11 @@ object LegalooRepository {
         _progress.value = progress
     }
 
+    /** Logout: forgets this account's data, including the stored bundle and anything still queued. */
     fun clear() {
+        bundle = null
+        contentChecked = false
+        dao?.let { store -> io.launch { store.clearQueue(); store.clearCache(); store.clearBundle() } }
         _courses.value = emptyList()
         _progress.value = null
         _lastExamResult.value = null
@@ -129,7 +291,7 @@ object LegalooRepository {
 }
 
 @Serializable
-internal data class LessonStepDto(
+data class LessonStepDto(
     val position: Int,
     val kind: String,
     val modeLabel: String = "",
