@@ -11,6 +11,7 @@ import androidx.navigation.navArgument
 import org.ambatujudge.legaloo.data.SessionStore
 import org.ambatujudge.legaloo.ui.screens.CourseContentScreen
 import org.ambatujudge.legaloo.ui.screens.EducationLevelScreen
+import org.ambatujudge.legaloo.ui.screens.ExamResultScreen
 import org.ambatujudge.legaloo.ui.screens.CourseListScreen
 import org.ambatujudge.legaloo.ui.screens.HomeScreen
 import org.ambatujudge.legaloo.ui.screens.LessonScreen
@@ -65,11 +66,35 @@ fun AppNavGraph(navController: NavHostController, courseViewModel: CourseViewMod
                 navArgument(Routes.COURSE_ID_ARG) { type = NavType.IntType },
                 navArgument(Routes.LEVEL_ID_ARG) { type = NavType.IntType },
             ),
-        ) {
+        ) { back ->
+            val courseId = back.arguments?.getInt(Routes.COURSE_ID_ARG) ?: -1
+            val levelId = back.arguments?.getInt(Routes.LEVEL_ID_ARG) ?: -1
             LessonScreen(
                 viewModel = viewModel(),
                 onClose = { navController.popBackStack() },
                 onFinish = { navController.popBackStack() },
+                // The result replaces the exam, so back from it goes to the chapter map.
+                onExamSubmitted = {
+                    navController.navigate(Routes.examResult(courseId, levelId)) { popUpTo(Routes.LESSON) { inclusive = true } }
+                },
+            )
+        }
+        composable(
+            route = Routes.EXAM_RESULT,
+            arguments = listOf(
+                navArgument(Routes.COURSE_ID_ARG) { type = NavType.IntType },
+                navArgument(Routes.LEVEL_ID_ARG) { type = NavType.IntType },
+            ),
+        ) { back ->
+            val courseId = back.arguments?.getInt(Routes.COURSE_ID_ARG) ?: -1
+            val levelId = back.arguments?.getInt(Routes.LEVEL_ID_ARG) ?: -1
+            ExamResultScreen(
+                onRetry = { navController.navigate(Routes.lesson(courseId, levelId)) { popUpTo(Routes.EXAM_RESULT) { inclusive = true } } },
+                onBack = { navController.popBackStack() },
+                // Replace this chapter's map with the next one, so back leads to the course list.
+                onNextChapter = { nextId ->
+                    navController.navigate(Routes.courseContent(nextId)) { popUpTo(Routes.COURSE_CONTENT) { inclusive = true } }
+                },
             )
         }
         composable(Routes.REMINDER) {

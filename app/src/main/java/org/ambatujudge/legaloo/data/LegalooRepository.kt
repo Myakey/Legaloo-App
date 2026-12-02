@@ -25,6 +25,10 @@ object LegalooRepository {
     /** The latest graded exam, for the exam result screen. */
     val lastExamResult: StateFlow<ExamResult?> = _lastExamResult.asStateFlow()
 
+    /** The questions of [lastExamResult], in order, so the review can show their text and options. */
+    var lastExamQuestions: List<StepContent.Quiz> = emptyList()
+        private set
+
     suspend fun refreshCourses() {
         _courses.value = ApiClient.get<List<Course>>("/courses")
     }
@@ -54,12 +58,13 @@ object LegalooRepository {
      * [answers] holds one chosen option index per question, null when skipped.
      * Passing can open the next chapter, so the whole course list is refreshed afterwards (best effort).
      */
-    suspend fun submitExam(courseId: Int, levelId: Int, answers: List<Int?>, minutesSpent: Int): ExamResult {
+    suspend fun submitExam(courseId: Int, levelId: Int, answers: List<Int?>, minutesSpent: Int, questions: List<StepContent.Quiz> = emptyList()): ExamResult {
         val result = ApiClient.post<ExamSubmitRequest, ExamResult>(
             "/courses/$courseId/levels/$levelId/exam",
             ExamSubmitRequest(answers, minutesSpent.coerceIn(0, 60)),
         )
         applyUpdate(result.course, result.progress)
+        lastExamQuestions = questions
         _lastExamResult.value = result
         if (result.nextCourseUnlocked) {
             try { refreshCourses() } catch (_: ApiException) { /* the map refreshes on its next screen entry */ }
@@ -79,6 +84,7 @@ object LegalooRepository {
         _courses.value = emptyList()
         _progress.value = null
         _lastExamResult.value = null
+        lastExamQuestions = emptyList()
     }
 }
 

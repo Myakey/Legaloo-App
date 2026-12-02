@@ -25,7 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,9 +63,12 @@ import org.ambatujudge.legaloo.viewmodel.LessonViewModel
 private val CorrectGreen = Color(0xFF2E9E5B)
 
 @Composable
-fun LessonScreen(viewModel: LessonViewModel, onClose: () -> Unit, onFinish: () -> Unit, modifier: Modifier = Modifier) {
+fun LessonScreen(viewModel: LessonViewModel, onClose: () -> Unit, onFinish: () -> Unit, onExamSubmitted: () -> Unit = onFinish, modifier: Modifier = Modifier) {
     val state by viewModel.state.collectAsState()
     LaunchedEffect(state.finished) { if (state.finished) onFinish() }
+    LaunchedEffect(state.examSubmitted) { if (state.examSubmitted) onExamSubmitted() }
+    // In an exam, leaving asks first (unsent answers are lost).
+    val close = { if (viewModel.requestClose()) onClose() }
 
     val lesson = state.lesson
     if (lesson == null || lesson.steps.isEmpty()) {
@@ -81,11 +86,12 @@ fun LessonScreen(viewModel: LessonViewModel, onClose: () -> Unit, onFinish: () -
         return
     }
 
-    BackHandler(enabled = state.step > 0) { viewModel.back() }
+    BackHandler(enabled = state.step > 0 || state.isExam) { if (!viewModel.back()) close() }
 
     val step = lesson.steps[state.step]
     // Drag & spot steps have no PERIKSA: the game checks them, so the button waits for it to end.
     val canContinue = when {
+        state.isExam -> true // questions may be left empty; KUMPULKAN says how many
         state.isInteractive -> state.isChecked
         state.quiz != null -> state.selected >= 0
         else -> true
@@ -93,11 +99,14 @@ fun LessonScreen(viewModel: LessonViewModel, onClose: () -> Unit, onFinish: () -
     val progress by animateFloatAsState(targetValue = (state.step + 1) / state.totalSteps.toFloat(), label = "progress")
 
     Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
-        CloseRow(onClose = onClose) {
+        CloseRow(onClose = close) {
             Box(modifier = Modifier.padding(horizontal = 14.dp).weight(1f).height(12.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outline)) {
                 Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(progress).clip(CircleShape).background(MaterialTheme.colorScheme.secondary))
             }
-            Text("${state.step + 1}/${state.totalSteps}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (state.isExam && state.questionNumber > 0) "Ujian · Soal ${state.questionNumber}/${state.questionSteps.size}" else "${state.step + 1}/${state.totalSteps}",
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -111,6 +120,7 @@ fun LessonScreen(viewModel: LessonViewModel, onClose: () -> Unit, onFinish: () -
             Spacer(Modifier.height(16.dp))
             Mascot(
                 message = when {
+                    state.isExam -> step.mascotMessage.ifBlank { "Pilih jawaban yang menurutmu paling tepat." }
                     !state.isQuestion || !state.isChecked -> step.mascotMessage
                     state.selectedIsCorrect -> "Hebat, kamu benar!"
                     state.mustRetry -> "Tidak apa-apa, ayo coba lagi!"
@@ -133,10 +143,11 @@ fun LessonScreen(viewModel: LessonViewModel, onClose: () -> Unit, onFinish: () -
                 borderColor = MaterialTheme.colorScheme.outline,
                 enabled = !state.isSubmitting,
                 modifier = Modifier.weight(0.4f),
-                onClick = { if (!viewModel.back()) onClose() },
+                onClick = { if (!viewModel.back()) close() },
             )
             MaterialButton(
                 text = when {
+                    state.isExam -> if (state.isLastStep) "KUMPULKAN" else "LANJUT"
                     state.quiz != null && !state.isChecked -> "PERIKSA"
                     state.mustRetry -> "COBA LAGI"
                     !state.isLastStep -> "LANJUT"
@@ -151,6 +162,33 @@ fun LessonScreen(viewModel: LessonViewModel, onClose: () -> Unit, onFinish: () -
                 onClick = viewModel::primary,
             )
         }
+    }
+
+    if (state.confirmingSubmit) {
+        val empty = state.unansweredCount
+        AlertDialog(
+            onDismissRequest = viewModel::dismissSubmit,
+            title = { Text("Kumpulkan ujian?") },
+            text = {
+                Text(
+                    if (empty > 0) "Masih ada $empty soal yang belum dijawab. Soal kosong dihitung salah."
+                    else "Semua soal sudah dijawab. Setelah dikumpulkan, jawaban tidak bisa diubah.",
+                )
+            },
+            confirmButton = { TextButton(onClick = viewModel::submitExam) { Text("Kumpulkan") } },
+            dismissButton = { TextButton(onClick = viewModel::dismissSubmit) { Text("Periksa lagi") } },
+        )
+    }
+    if (state.confirmingExit) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissExit,
+            title = { Text("Keluar dari ujian?") },
+            text = { Text("Jawabanmu tidak disimpan.") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.dismissExit(); onClose() }) { Text("Keluar", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = viewModel::dismissExit) { Text("Lanjut ujian") } },
+        )
     }
 }
 

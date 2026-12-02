@@ -48,6 +48,15 @@ import androidx.compose.ui.unit.sp
 import org.ambatujudge.legaloo.data.LevelNode
 import org.ambatujudge.legaloo.data.LevelState
 import org.ambatujudge.legaloo.data.LevelType
+import org.ambatujudge.legaloo.data.UnitKind
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.QuestionMark
+import androidx.compose.material.icons.filled.Work
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.LaunchedEffect
 import org.ambatujudge.legaloo.ui.components.LoadStatus
 import org.ambatujudge.legaloo.ui.components.pressClickable
@@ -109,7 +118,7 @@ fun CourseContentScreen(
                         LevelRow(
                             level = level,
                             xOffset = nodeOffsets[index % nodeOffsets.size].dp,
-                            onLockedClick = { showSnackbar("Selesaikan level sebelumnya dulu ya!") },
+                            onLockedClick = { showSnackbar(lockedMessage(index, level)) },
                             onStartClick = { onStartLesson(level.id) },
                         )
                     }
@@ -154,13 +163,36 @@ private fun CourseHeader(unitLabel: String, title: String, stars: Int, maxStars:
 
 private val StarGold = Color(0xFFFAB826)
 
+/** Snackbar for a locked node. A locked first unit means the whole chapter waits for the previous exam. */
+internal fun lockedMessage(index: Int, level: LevelNode): String =
+    if (index == 0 && level.unitKind != null) "Raih nilai ≥ 70 di ujian bab sebelumnya" else "Selesaikan level sebelumnya dulu ya!"
+
+/** Small name under a unit node; null for old content without units. */
+internal fun unitName(kind: UnitKind?): String? = when (kind) {
+    UnitKind.INTRO -> "Pengenalan"
+    UnitKind.ILLUSTRATED -> "Ilustrasi"
+    UnitKind.QUIZ -> "Kuis"
+    UnitKind.ADVANCED -> "Lanjutan"
+    UnitKind.EXAM -> "Ujian"
+    null -> null
+}
+
+/** Stars show only on levels that give them: units 3 and 5, or any old level without a unit. */
+internal fun LevelNode.showsStars(): Boolean = state == LevelState.COMPLETED && (unitKind?.givesStars ?: true)
+
 @Composable
 private fun LevelRow(level: LevelNode, xOffset: Dp, onLockedClick: () -> Unit, onStartClick: () -> Unit) {
-    Box(modifier = Modifier.fillMaxWidth().height(110.dp), contentAlignment = Alignment.TopCenter) {
+    Box(modifier = Modifier.fillMaxWidth().height(if (level.unitKind != null) 128.dp else 110.dp), contentAlignment = Alignment.TopCenter) {
         Column(modifier = Modifier.offset(x = xOffset), horizontalAlignment = Alignment.CenterHorizontally) {
-            LevelNodeView(level = level, onLockedClick = onLockedClick, onStartClick = onStartClick)
+            Box {
+                LevelNodeView(level = level, onLockedClick = onLockedClick, onStartClick = onStartClick)
+                level.examScore?.let { ScoreBadge(it, Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-8).dp)) }
+            }
+            unitName(level.unitKind)?.let {
+                Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.offset(y = 4.dp))
+            }
             // Best result so far, kept on the map (stars never go down).
-            if (level.state == LevelState.COMPLETED) {
+            if (level.showsStars()) {
                 Row(modifier = Modifier.offset(y = 4.dp)) {
                     for (i in 0 until 3) {
                         Icon(
@@ -176,26 +208,52 @@ private fun LevelRow(level: LevelNode, xOffset: Dp, onLockedClick: () -> Unit, o
     }
 }
 
+/** The exam's recorded score (first attempt) on its node: green from the KKM, orange below. */
 @Composable
-private fun LevelNodeView(level: LevelNode, onLockedClick: () -> Unit, onStartClick: () -> Unit) {
-    val extra = LocalExtraColors.current
-    when (level.state) {
-        LevelState.COMPLETED -> StandardNode(
-            face = MaterialTheme.colorScheme.secondary, edge = extra.secondaryEdge,
-            type = level.type, shakeOnClick = false, onClick = onStartClick, // completed levels can be replayed
-        )
-        LevelState.LOCKED -> StandardNode(
-            face = extra.lockedFill, edge = extra.lockedEdge,
-            type = level.type, shakeOnClick = true, onClick = onLockedClick,
-        )
-        LevelState.ACTIVE -> ActiveNode(type = level.type, onClick = onStartClick)
-    }
+private fun ScoreBadge(score: Int, modifier: Modifier = Modifier) {
+    Text(
+        score.toString(),
+        style = MaterialTheme.typography.labelLarge,
+        color = Color.White,
+        modifier = modifier
+            .background(if (score >= 70) Color(0xFF2E9E5B) else Color(0xFFF08A24), MaterialTheme.shapes.small)
+            .border(2.dp, MaterialTheme.colorScheme.surface, MaterialTheme.shapes.small)
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+            .semantics { contentDescription = "Nilai tercatat $score" },
+    )
 }
 
 @Composable
-private fun NodeIcon(type: LevelType) {
+private fun LevelNodeView(level: LevelNode, onLockedClick: () -> Unit, onStartClick: () -> Unit) {
+    val extra = LocalExtraColors.current
+    val icon = nodeIcon(level)
+    when (level.state) {
+        LevelState.COMPLETED -> StandardNode(
+            face = MaterialTheme.colorScheme.secondary, edge = extra.secondaryEdge,
+            icon = icon, shakeOnClick = false, onClick = onStartClick, // completed levels can be replayed
+        )
+        LevelState.LOCKED -> StandardNode(
+            face = extra.lockedFill, edge = extra.lockedEdge,
+            icon = icon, shakeOnClick = true, onClick = onLockedClick,
+        )
+        LevelState.ACTIVE -> ActiveNode(icon = icon, onClick = onStartClick)
+    }
+}
+
+/** Book, picture, question mark, case and trophy for units 1–5; old content keeps star / dumbbell by type. */
+private fun nodeIcon(level: LevelNode): ImageVector = when (level.unitKind) {
+    UnitKind.INTRO -> Icons.AutoMirrored.Filled.MenuBook
+    UnitKind.ILLUSTRATED -> Icons.Filled.Image
+    UnitKind.QUIZ -> Icons.Filled.QuestionMark
+    UnitKind.ADVANCED -> Icons.Filled.Work
+    UnitKind.EXAM -> Icons.Filled.EmojiEvents
+    null -> if (level.type == LevelType.LESSON) Icons.Filled.Star else Icons.Filled.FitnessCenter
+}
+
+@Composable
+private fun NodeIcon(icon: ImageVector) {
     Icon(
-        imageVector = if (type == LevelType.LESSON) Icons.Filled.Star else Icons.Filled.FitnessCenter,
+        imageVector = icon,
         contentDescription = null,
         tint = Color.White,
         modifier = Modifier.size(28.dp),
@@ -203,7 +261,7 @@ private fun NodeIcon(type: LevelType) {
 }
 
 @Composable
-private fun StandardNode(face: Color, edge: Color, type: LevelType, shakeOnClick: Boolean, onClick: () -> Unit) {
+private fun StandardNode(face: Color, edge: Color, icon: ImageVector, shakeOnClick: Boolean, onClick: () -> Unit) {
     val press = rememberPressState(maxDepth = 6.dp)
     val shake = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -222,13 +280,13 @@ private fun StandardNode(face: Color, edge: Color, type: LevelType, shakeOnClick
     ) {
         Box(modifier = Modifier.size(72.dp).offset(y = 6.dp).background(edge, CircleShape))
         Box(modifier = Modifier.pressOffset(press).size(72.dp).background(face, CircleShape), contentAlignment = Alignment.Center) {
-            NodeIcon(type)
+            NodeIcon(icon)
         }
     }
 }
 
 @Composable
-private fun ActiveNode(type: LevelType, onClick: () -> Unit) {
+private fun ActiveNode(icon: ImageVector, onClick: () -> Unit) {
     val extra = LocalExtraColors.current
     val press = rememberPressState(maxDepth = 6.dp)
     val transition = rememberInfiniteTransition(label = "activeNode")
@@ -254,7 +312,7 @@ private fun ActiveNode(type: LevelType, onClick: () -> Unit) {
             Box(
                 modifier = Modifier.size(72.dp).align(Alignment.Center).background(MaterialTheme.colorScheme.primary, CircleShape),
                 contentAlignment = Alignment.Center,
-            ) { NodeIcon(type) }
+            ) { NodeIcon(icon) }
         }
         Box(
             modifier = Modifier.align(Alignment.TopCenter)

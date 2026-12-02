@@ -46,7 +46,30 @@ data class LessonUiState(
     val submitError: String? = null,
     val result: LessonResult? = null,
     val finished: Boolean = false,
+    /** Exam: the KUMPULKAN confirmation is open. */
+    val confirmingSubmit: Boolean = false,
+    /** Exam: the "Keluar dari ujian?" confirmation is open. */
+    val confirmingExit: Boolean = false,
+    /** Exam: graded by the server; the screen moves on to the result. */
+    val examSubmitted: Boolean = false,
 ) {
+    /**
+     * Unit 5. No PERIKSA and no right/wrong colours: pick an answer, LANJUT, and KEMBALI may change it.
+     * The last question's button is KUMPULKAN; the server grades everything at once.
+     */
+    val isExam: Boolean get() = lesson?.unitKind == UnitKind.EXAM
+
+    /** Step indexes of the exam's questions, in order. */
+    val questionSteps: List<Int> get() = lesson?.steps.orEmpty().withIndex().filter { it.value.content is StepContent.Quiz }.map { it.index }
+
+    /** 1-based number of the current question, 0 if the step isn't one. */
+    val questionNumber: Int get() = questionSteps.indexOf(step) + 1
+
+    /** One answer per question for `POST …/exam`: the option index, or null when left empty. */
+    val examAnswers: List<Int?> get() = questionSteps.map { answers[it] }
+
+    val unansweredCount: Int get() = examAnswers.count { it == null }
+
     val totalSteps: Int get() = lesson?.steps?.size ?: 0
     val quiz: StepContent.Quiz? get() = lesson?.steps?.getOrNull(step)?.content as? StepContent.Quiz
     val drag: StepContent.Drag? get() = lesson?.steps?.getOrNull(step)?.content as? StepContent.Drag
@@ -64,7 +87,7 @@ data class LessonUiState(
     val currentAttempt: Int get() = attempts[step] ?: 0
 
     /** A LESSON must get its challenge right, so a wrong answer offers COBA LAGI instead of LANJUT. */
-    val mustRetry: Boolean get() = lesson?.type == LevelType.LESSON && isQuestion && isChecked && !selectedIsCorrect
+    val mustRetry: Boolean get() = !isExam && lesson?.type == LevelType.LESSON && isQuestion && isChecked && !selectedIsCorrect
 
     /** True when every question in the level was answered correctly. */
     val allCorrect: Boolean get() = lesson?.steps.orEmpty().withIndex().all { (i, s) ->
@@ -103,6 +126,12 @@ data class LessonUiState(
 private val StepContent.isChallenge: Boolean
     get() = this is StepContent.Quiz || this is StepContent.Drag || this is StepContent.Spot
 
+/** KEMBALI: one step back with every answer kept, or null on the first step (the lesson should close). */
+internal fun LessonUiState.stepBack(): LessonUiState? = if (step == 0) null else copy(step = step - 1, submitError = null)
+
+/** Exam LANJUT / KUMPULKAN: next question, or the submit confirmation on the last one. Empty answers are allowed. */
+internal fun LessonUiState.examPrimary(): LessonUiState = if (!isLastStep) copy(step = step + 1) else copy(confirmingSubmit = true)
+
 /** Records a check of the current step: counts the attempt and the first-try result. */
 internal fun LessonUiState.recordCheck(): LessonUiState {
     val s = copy(checked = checked + step)
@@ -114,6 +143,8 @@ internal fun LessonUiState.recordCheck(): LessonUiState {
         solved = if (right) solved + step else solved,
     )
 }
+
+private const val EXAM_OFFLINE = "Ujian butuh koneksi internet"
 
 class LessonViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     val courseId: Int = checkNotNull(savedStateHandle[Routes.COURSE_ID_ARG])
@@ -137,10 +168,15 @@ class LessonViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
                 clientId = UUID.randomUUID().toString()
                 _state.update { LessonUiState(lesson = lesson) }
             } catch (e: ApiException) {
-                _state.update { it.copy(loadError = e.detail) }
+                // The exam's answer key is on the server, so it can't be played offline.
+                val message = if (e.status == 0 && isExamLevel()) EXAM_OFFLINE else e.detail
+                _state.update { it.copy(loadError = message) }
             }
         }
     }
+
+    private fun isExamLevel(): Boolean =
+        LegalooRepository.courses.value.firstOrNull { it.id == courseId }?.levels?.firstOrNull { it.id == levelId }?.unitKind == UnitKind.EXAM
 
     fun select(option: Int) = _state.update { if (it.isChecked) it else it.copy(answers = it.answers + (it.step to option)) }
 
@@ -157,16 +193,31 @@ class LessonViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
 
     /** Returns false when already on the first step (the caller should close the lesson). */
     fun back(): Boolean {
-        val s = _state.value
-        if (s.step == 0) return false
-        _state.update { it.copy(step = it.step - 1, submitError = null) }
+        val previous = _state.value.stepBack() ?: return false
+        _state.value = previous
         return true
     }
+
+    /**
+     * The close button, or KEMBALI/back on the first step. Returns true when the lesson may close now;
+     * in an exam it asks first, since unsent answers are lost.
+     */
+    fun requestClose(): Boolean {
+        val s = _state.value
+        if (!s.isExam || s.examSubmitted || s.lesson == null) return true
+        _state.update { it.copy(confirmingExit = true) }
+        return false
+    }
+
+    fun dismissExit() = _state.update { it.copy(confirmingExit = false) }
+
+    fun dismissSubmit() = _state.update { it.copy(confirmingSubmit = false) }
 
     /** The primary button: PERIKSA, COBA LAGI, LANJUT or SELESAI. */
     fun primary() {
         val s = _state.value
         when {
+            s.isExam -> _state.update { it.examPrimary() }
             s.isQuestion && !s.isChecked -> if (s.quiz != null && s.selected >= 0) _state.update { it.recordCheck() }
             s.mustRetry -> _state.update { it.copy(checked = it.checked - it.step, answers = it.answers - it.step) }
             !s.isLastStep -> _state.update { it.copy(step = it.step + 1) }
@@ -177,11 +228,30 @@ class LessonViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     /** Leaves the result screen. */
     fun closeResult() = _state.update { it.copy(finished = true) }
 
+    /** KUMPULKAN confirmed: the server grades the exam. Answers stay in the state if it fails, so it can be resent. */
+    fun submitExam() {
+        val s = _state.value
+        if (s.isSubmitting || !s.isExam) return
+        val lesson = s.lesson ?: return
+        _state.update { it.copy(confirmingSubmit = false, isSubmitting = true, submitError = null) }
+        viewModelScope.launch {
+            try {
+                val questions = s.questionSteps.mapNotNull { lesson.steps[it].content as? StepContent.Quiz }
+                LegalooRepository.submitExam(courseId, levelId, s.examAnswers, minutesSpent(), questions)
+                _state.update { it.copy(isSubmitting = false, examSubmitted = true) }
+            } catch (e: ApiException) {
+                val message = if (e.status == 0) "$EXAM_OFFLINE. Jawabanmu masih ada, coba kumpulkan lagi." else e.detail
+                _state.update { it.copy(isSubmitting = false, submitError = message) }
+            }
+        }
+    }
+
+    private fun minutesSpent() = ((SystemClock.elapsedRealtime() - startedAt) / 60_000.0).roundToInt().coerceIn(1, 60)
+
     private fun finish() {
         val s = _state.value
         if (s.isSubmitting) return
-        val minutes = ((SystemClock.elapsedRealtime() - startedAt) / 60_000.0).roundToInt().coerceIn(1, 60)
-        val request = s.completeRequest(minutes, clientId)
+        val request = s.completeRequest(minutesSpent(), clientId)
         _state.update { it.copy(isSubmitting = true, submitError = null) }
         viewModelScope.launch {
             try {
