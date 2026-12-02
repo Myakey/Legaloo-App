@@ -78,10 +78,12 @@ object SessionStore {
         return true
     }
 
+    /** Ends the session: forgets the token, the courses and progress in memory, the chat, and the profile photo. */
     fun clear() {
         prefs?.edit()?.clear()?.apply()
         LegalooRepository.clear()
         ChatRepository.clear()
+        AvatarStore.delete()
     }
 
     fun expire() {

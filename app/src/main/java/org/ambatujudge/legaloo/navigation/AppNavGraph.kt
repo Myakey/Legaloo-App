@@ -53,7 +53,7 @@ fun AppNavGraph(navController: NavHostController, courseViewModel: CourseViewMod
         }
         composable(Routes.CHAT) { ChatScreen(viewModel = viewModel()) }
         composable(Routes.PROFILE) {
-            ProfileScreen(onLogout = {
+            ProfileScreen(viewModel = viewModel(), onLogout = {
                 navController.navigate(Routes.WELCOME) { popUpTo(navController.graph.id) { inclusive = true } }
             })
         }
