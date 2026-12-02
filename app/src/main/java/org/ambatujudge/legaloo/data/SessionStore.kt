@@ -36,9 +36,11 @@ object SessionStore {
             ?.apply()
     }
 
+    /** Ends the session: forgets the token, the cached courses and progress, and the profile photo. */
     fun clear() {
         prefs?.edit()?.clear()?.apply()
         LegalooRepository.clear()
+        AvatarStore.delete()
     }
 
     fun expire() {

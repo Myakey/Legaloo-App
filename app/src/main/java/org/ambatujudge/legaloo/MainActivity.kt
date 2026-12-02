@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import org.ambatujudge.legaloo.data.AvatarStore
 import org.ambatujudge.legaloo.data.SessionStore
 import org.ambatujudge.legaloo.navigation.AppNavGraph
 import org.ambatujudge.legaloo.navigation.Routes
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SessionStore.init(this)
+        AvatarStore.init(this)
         enableEdgeToEdge()
         setContent { LegalooTheme { LegalooApp() } }
     }
