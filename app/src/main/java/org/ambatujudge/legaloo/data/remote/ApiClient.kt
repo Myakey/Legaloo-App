@@ -23,7 +23,11 @@ object ApiClient {
     const val BASE_URL = "https://legaloo-backend.vercel.app"
     private const val NETWORK_ERROR = "Tidak dapat terhubung ke server. Periksa koneksi internetmu."
 
-    val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+    /**
+     * [coerceInputValues]: a null for a field that has a default (e.g. `"caption": null`) or an unknown enum value
+     * in a field with a default becomes that default, instead of failing the whole response.
+     */
+    val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 

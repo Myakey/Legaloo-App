@@ -186,4 +186,28 @@ class OfflineTest {
         assertFalse(online.queued)
         assertEquals(3, online.stars)
     }
+
+    // ---- Crash on launch (2026-12-02): /content sent "mascotMessage": null ----
+
+    @Test fun bundleWithNullTextFieldsParses() {
+        val body = """{"version":"v1","courses":[{"id":201,"number":1,"title":"Norma dan Hukum","unitLabel":"BAB 1","levels":[
+            {"id":1,"type":"LESSON","title":"Intro","unitKind":"INTRO","steps":[
+              {"position":1,"kind":"READ","modeLabel":"MATERI","title":"Ciri-Ciri Hukum","mascotMessage":null,"content":{"paragraphs":["p"],"keyPoints":null}}]},
+            {"id":2,"type":"LESSON","title":"Ilustrasi","unitKind":"FUTURE_UNIT","steps":[
+              {"position":1,"kind":"IMAGE","modeLabel":null,"title":null,"mascotMessage":null,"content":{"imageUrl":"https://x/a.png","caption":null,"alt":null}},
+              {"position":2,"kind":"QUIZ","modeLabel":"KUIS","title":null,"mascotMessage":null,
+               "content":{"question":"q","category":null,"options":[{"text":"a","correct":null},{"text":"b","correct":true}],"feedbackCorrect":null,"feedbackWrong":null}}]}],
+            "judgeCases":[]}]}"""
+        val bundle = json.decodeFromString<ContentBundle>(body)
+        val read = bundle.level(201, 1)!!.toLessonDtoForTest(201).steps.single()
+        assertEquals("", read.mascotMessage)
+        assertTrue((read.content as StepContent.Read).keyPoints.isEmpty())
+        assertNull(bundle.level(201, 2)!!.unitKind) // unknown unit kind: no stars rule, not a crash
+        val steps = bundle.level(201, 2)!!.toLessonDtoForTest(201).steps
+        assertEquals("", steps[0].modeLabel)
+        assertEquals("", (steps[0].content as StepContent.Image).caption)
+        val quiz = steps[1].content as StepContent.Quiz
+        assertEquals(listOf(false, true), quiz.options.map { it.correct })
+        assertEquals("", quiz.feedbackCorrect)
+    }
 }

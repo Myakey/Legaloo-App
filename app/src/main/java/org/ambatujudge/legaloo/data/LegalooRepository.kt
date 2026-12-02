@@ -175,7 +175,13 @@ object LegalooRepository {
         val stored = store.bundle()
         val answer = ApiClient.getConditional("/content", stored?.etag?.takeIf { stored.json.isNotEmpty() })
         val fresh = if (answer.notModified) loadBundle() else {
-            val parsed = json.decodeFromString(ContentBundle.serializer(), answer.body)
+            // A bundle the app can't read is ignored (the stored one stays): offline support must never crash the app.
+            val parsed = try {
+                json.decodeFromString(ContentBundle.serializer(), answer.body)
+            } catch (e: IllegalArgumentException) { // SerializationException is an IllegalArgumentException
+                android.util.Log.w("Legaloo", "Content bundle not readable, keeping the stored one", e)
+                return
+            }
             store.saveBundle(ContentBundleEntity(version = parsed.version, etag = answer.etag, json = answer.body, savedAt = System.currentTimeMillis()))
             bundle = parsed
             parsed
@@ -316,9 +322,10 @@ object LegalooRepository {
 data class LessonStepDto(
     val position: Int,
     val kind: String,
-    val modeLabel: String = "",
+    // The server may send null for these text fields (e.g. mascotMessage in /content), so they are nullable here.
+    val modeLabel: String? = null,
     val title: String? = null,
-    val mascotMessage: String = "",
+    val mascotMessage: String? = null,
     val content: JsonObject = JsonObject(emptyMap()),
 )
 
@@ -357,7 +364,7 @@ internal data class LessonDto(
                     else -> null
                 }
             }.getOrNull() ?: return@mapNotNull null
-            LessonStep(step.modeLabel, step.title, step.mascotMessage, content)
+            LessonStep(step.modeLabel.orEmpty(), step.title, step.mascotMessage.orEmpty(), content)
         },
     )
 }
