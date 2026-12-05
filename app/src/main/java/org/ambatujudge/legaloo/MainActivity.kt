@@ -3,7 +3,15 @@ package org.ambatujudge.legaloo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import org.ambatujudge.legaloo.data.ThemeMode
+import org.ambatujudge.legaloo.data.ThemeStore
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +48,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SessionStore.init(this)
+        ThemeStore.init(this)
         AvatarStore.init(this)
         LocalStore.init(this)
         CoinWallet.init(this)
@@ -52,7 +61,26 @@ class MainActivity : ComponentActivity() {
         LegalooRepository.onQueued = { SyncWorker.schedule(app) }
         if (SessionStore.isLoggedIn) SyncWorker.schedule(app)
         enableEdgeToEdge()
-        setContent { LegalooTheme { LegalooApp() } }
+        setContent {
+            val mode by ThemeStore.mode.collectAsState()
+            val darkTheme = when (mode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            // Status/navigation bar icons follow the app's theme, not only the phone's setting.
+            DisposableEffect(darkTheme) {
+                val transparent = Color.Transparent.toArgb()
+                val lightScrim = Color(0xE6FFFFFF).toArgb() // the same scrims enableEdgeToEdge() uses by default
+                val darkScrim = Color(0x801B1B1B).toArgb()
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(transparent, transparent) { darkTheme },
+                    navigationBarStyle = SystemBarStyle.auto(lightScrim, darkScrim) { darkTheme },
+                )
+                onDispose {}
+            }
+            LegalooTheme(darkTheme = darkTheme) { LegalooApp() }
+        }
     }
 }
 
