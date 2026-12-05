@@ -17,6 +17,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import org.ambatujudge.legaloo.data.AvatarStore
+import org.ambatujudge.legaloo.data.CoinWallet
+import org.ambatujudge.legaloo.data.StudyLog
+import org.ambatujudge.legaloo.notifications.ReminderScheduler
+import org.ambatujudge.legaloo.ui.components.CoinRewardOverlay
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import org.ambatujudge.legaloo.data.SessionStore
 import org.ambatujudge.legaloo.data.LegalooRepository
 import org.ambatujudge.legaloo.data.SyncWorker
@@ -36,6 +42,10 @@ class MainActivity : ComponentActivity() {
         SessionStore.init(this)
         AvatarStore.init(this)
         LocalStore.init(this)
+        CoinWallet.init(this)
+        StudyLog.init(this)
+        // Re-arms the study reminder (it is one-shot and was lost if the app was force-stopped or updated).
+        ReminderScheduler.reschedule(this)
         val app = applicationContext
         // Offline-first: prefetch lesson pictures into Coil's disk cache, and sync queued results when online.
         LegalooRepository.imagePrefetcher = { urls -> urls.forEach { app.imageLoader.enqueue(ImageRequest.Builder(app).data(it).build()) } }
@@ -71,6 +81,7 @@ fun LegalooApp() {
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = {
         if (currentRoute != null && currentRoute !in Routes.FULL_SCREEN_ROUTES) {
             LegalooBottomBar(currentRoute = currentRoute, onItemClick = { route ->
@@ -88,5 +99,8 @@ fun LegalooApp() {
             startDestination = startDestination,
             modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
         )
+    }
+    // Coins earned anywhere fly into the wallet on top of every screen.
+    CoinRewardOverlay()
     }
 }

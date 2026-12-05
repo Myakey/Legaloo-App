@@ -50,6 +50,7 @@ object SessionStore {
             ?.putString(KEY_EMAIL, auth.user.email)
             ?.putString(KEY_EDUCATION_LEVEL, auth.user.educationLevel?.name)
             ?.apply()
+        CoinWallet.reload() // coins and borders belong to the account
     }
 
     /** The last leaderboard response (raw JSON) and when it was saved. Cleared on logout with everything else. */
@@ -84,6 +85,7 @@ object SessionStore {
         LegalooRepository.clear()
         ChatRepository.clear()
         AvatarStore.delete()
+        CoinWallet.reload()
     }
 
     fun expire() {

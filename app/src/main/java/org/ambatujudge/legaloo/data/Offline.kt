@@ -82,9 +82,22 @@ data class SyncEvent(
 
 @Serializable data class SyncRequest(val events: List<SyncEvent>)
 
-@Serializable data class SyncResult(val clientId: String, val status: String, val stars: Int? = null, val detail: String? = null)
+@Serializable data class SyncResult(
+    val clientId: String,
+    val status: String,
+    val stars: Int? = null,
+    val coinsEarned: Int? = null,
+    val coinMultiplier: Double? = null,
+    val detail: String? = null,
+)
 
-@Serializable data class SyncResponse(val results: List<SyncResult> = emptyList(), val courses: List<Course>, val progress: UserProgress)
+/** [coinsBalance] replaces the coins previewed offline. */
+@Serializable data class SyncResponse(
+    val results: List<SyncResult> = emptyList(),
+    val courses: List<Course>,
+    val progress: UserProgress,
+    val coinsBalance: Int? = null,
+)
 
 /** At most this many events per `POST /sync`. */
 const val SYNC_BATCH = 100

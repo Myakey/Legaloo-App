@@ -34,8 +34,8 @@ class ProfileScreenTest {
     private fun show(
         photo: ImageBitmap? = null,
         streakDays: Int? = 7,
-        points: Int? = 30,
-        completedLevels: Int? = 3,
+        coins: Int? = 30,
+        totalStars: Int? = 3,
         dailyGoalMinutes: Int? = 10,
         loadError: String? = null,
         onRetry: () -> Unit = {},
@@ -44,7 +44,7 @@ class ProfileScreenTest {
             LegalooTheme(darkTheme = false) {
                 ProfileContent(
                     name = "Budi Santoso", email = "budi@legaloo.id", photo = photo,
-                    streakDays = streakDays, points = points, completedLevels = completedLevels, dailyGoalMinutes = dailyGoalMinutes,
+                    streakDays = streakDays, coins = coins, totalStars = totalStars, dailyGoalMinutes = dailyGoalMinutes,
                     loadError = loadError, photoBusy = false,
                     onRetry = onRetry, onTakePhoto = {}, onPickPhoto = {}, onRemovePhoto = {}, onLogout = {},
                 )
@@ -78,7 +78,7 @@ class ProfileScreenTest {
 
     @Test fun placeholdersAndRetry() {
         var retried = false
-        show(streakDays = null, points = null, completedLevels = null, dailyGoalMinutes = null, loadError = "Tidak dapat terhubung ke server.", onRetry = { retried = true })
+        show(streakDays = null, coins = null, totalStars = null, dailyGoalMinutes = null, loadError = "Tidak dapat terhubung ke server.", onRetry = { retried = true })
         rule.onAllNodesWithText("-").assertCountEquals(3)
         rule.onNodeWithText("Tidak dapat terhubung ke server.").assertIsDisplayed()
         rule.onNodeWithText("Coba lagi").performClick()
@@ -97,7 +97,7 @@ class ProfileScreenTest {
             LegalooTheme(darkTheme = dark) {
                 ProfileContent(
                     name = "Budi Santoso", email = "budi@legaloo.id", photo = photo,
-                    streakDays = 7, points = 30, completedLevels = 3, dailyGoalMinutes = 10,
+                    streakDays = 7, coins = 30, totalStars = 3, dailyGoalMinutes = 10,
                     loadError = null, photoBusy = false,
                     onRetry = {}, onTakePhoto = {}, onPickPhoto = {}, onRemovePhoto = {}, onLogout = {},
                 )

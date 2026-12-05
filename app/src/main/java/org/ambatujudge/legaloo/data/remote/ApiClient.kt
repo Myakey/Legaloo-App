@@ -60,6 +60,13 @@ object ApiClient {
     suspend inline fun <reified B, reified T> post(path: String, body: B, auth: Boolean = true): T =
         decode(execute("POST", path, json.encodeToString(body), auth))
 
+    /** POST without a body (e.g. buying a border). */
+    suspend inline fun <reified T> postEmpty(path: String): T =
+        decode(execute("POST", path, "", auth = true))
+
+    suspend inline fun <reified B, reified T> patch(path: String, body: B): T =
+        decode(execute("PATCH", path, json.encodeToString(body), auth = true))
+
     suspend inline fun <reified B, reified T> put(path: String, body: B, auth: Boolean = true): T =
         decode(execute("PUT", path, json.encodeToString(body), auth))
 

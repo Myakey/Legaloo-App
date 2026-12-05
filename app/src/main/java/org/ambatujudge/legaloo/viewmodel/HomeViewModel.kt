@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.ambatujudge.legaloo.data.CoinWallet
 import org.ambatujudge.legaloo.data.Course
 import org.ambatujudge.legaloo.data.LegalooRepository
 import org.ambatujudge.legaloo.data.SessionStore
@@ -35,6 +36,8 @@ class HomeViewModel : ViewModel() {
         viewModelScope.launch {
             // Results played offline go first, so the map and stars below include them.
             try { LegalooRepository.syncPending() } catch (_: ApiException) { }
+            // Coins, borders and bio live on the server (no jenjang needed). Offline, the stored copy stays shown.
+            launch { try { CoinWallet.refresh() } catch (_: ApiException) { } }
             try {
                 coroutineScope {
                     val p = async { LegalooRepository.refreshProgress() }

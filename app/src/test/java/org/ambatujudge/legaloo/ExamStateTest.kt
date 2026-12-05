@@ -81,7 +81,7 @@ class ExamStateTest {
 
     @Test fun mapLabelsAndStars() {
         val locked = LevelNode(1, LevelType.LESSON, LevelState.LOCKED, unitKind = UnitKind.INTRO)
-        assertEquals("Raih nilai ≥ 70 di ujian bab sebelumnya", lockedMessage(0, locked))
+        assertEquals("Raih minimal 1 bintang di ujian bab sebelumnya", lockedMessage(0, locked))
         assertEquals("Selesaikan level sebelumnya dulu ya!", lockedMessage(2, locked))
         assertEquals("Selesaikan level sebelumnya dulu ya!", lockedMessage(0, locked.copy(unitKind = null)))
         assertEquals("Ujian", unitName(UnitKind.EXAM))

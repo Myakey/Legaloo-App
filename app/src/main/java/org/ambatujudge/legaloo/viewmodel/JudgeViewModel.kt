@@ -196,7 +196,9 @@ class JudgeViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     private fun queueOffline() {
         val s = _state.value
         val caseId = s.caseId ?: return
+        val previousBest = s.current?.bestStars ?: 0
         _state.update { it.localVerdictOnly() }
+        _state.value.outcome?.let { LegalooRepository.previewCoins(previousBest, it.bestStars) }
         viewModelScope.launch { LegalooRepository.queueJudgeVerdict(caseId, s.verdict) }
     }
 
@@ -206,14 +208,17 @@ class JudgeViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     private fun send(request: JudgeAnswerRequest) {
         val caseId = _state.value.caseId ?: return
         _state.update { it.copy(phase = JudgePhase.GRADING, message = null) }
+        val previousBest = _state.value.current?.bestStars ?: 0
         viewModelScope.launch {
             try {
                 val response = LegalooRepository.answerJudge(caseId, request)
                 _state.update { it.applyResponse(response) }
+                LegalooRepository.serverCoins(response.coinsEarned, response.coinMultiplier, response.coinsBalance)
             } catch (e: ApiException) {
                 if (e.status == 403 && e.field == "tokens") LegalooRepository.markNoTokens()
                 if (e.status == 0 && request.mode == JudgeMode.VERDICT_ONLY) LegalooRepository.queueJudgeVerdict(caseId, request.verdict)
                 _state.update { it.applyError(e, request.mode) }
+                if (e.status == 0 && request.mode == JudgeMode.VERDICT_ONLY) _state.value.outcome?.let { LegalooRepository.previewCoins(previousBest, it.bestStars) }
             }
         }
     }

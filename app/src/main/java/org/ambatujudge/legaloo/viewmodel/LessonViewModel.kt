@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.ambatujudge.legaloo.data.CoinReward
 import org.ambatujudge.legaloo.data.CompleteRequest
 import org.ambatujudge.legaloo.data.CompleteResponse
 import org.ambatujudge.legaloo.data.LegalooRepository
@@ -26,7 +27,7 @@ import kotlin.math.roundToInt
  * Shown on the result screen: [stars] for this play, [bestStars] kept on the level map.
  * [showsStars] is false for material units (INTRO, ILLUSTRATED, ADVANCED), which only say the unit is done.
  */
-data class LessonResult(val stars: Int, val bestStars: Int, val showsStars: Boolean = true, val queued: Boolean = false)
+data class LessonResult(val stars: Int, val bestStars: Int, val showsStars: Boolean = true, val queued: Boolean = false, val coins: CoinReward? = null)
 
 /**
  * The result screen from the server's answer, or from the app's own star rules when the result was queued offline
@@ -104,7 +105,7 @@ data class LessonUiState(
     val mustRetry: Boolean get() = !isExam && !usesPracticeRule && lesson?.type == LevelType.LESSON && isQuestion && isChecked && !selectedIsCorrect
 
     /** Unit 3 (or an old PRACTICE level): only the first try of each challenge counts, then it moves on. */
-    val usesPracticeRule: Boolean get() = lesson?.unitKind == UnitKind.QUIZ || (lesson?.unitKind == null && lesson?.type == LevelType.PRACTICE)
+    val usesPracticeRule: Boolean get() = lesson?.unitKind == UnitKind.QUIZ || lesson?.unitKind == UnitKind.PRACTICE || (lesson?.unitKind == null && lesson?.type == LevelType.PRACTICE)
 
     /** True when every question in the level was answered correctly. */
     val allCorrect: Boolean get() = lesson?.steps.orEmpty().withIndex().all { (i, s) ->
@@ -127,7 +128,7 @@ data class LessonUiState(
     /** The /complete body for this play: material units send no attempts, so the server gives 0 stars. */
     fun completeRequest(minutesSpent: Int, clientId: String): CompleteRequest = when {
         isMaterialUnit -> CompleteRequest(minutesSpent = minutesSpent, clientId = clientId)
-        lesson?.unitKind == UnitKind.QUIZ || lesson?.type == LevelType.PRACTICE ->
+        lesson?.unitKind == UnitKind.QUIZ || lesson?.unitKind == UnitKind.PRACTICE || lesson?.type == LevelType.PRACTICE ->
             CompleteRequest(minutesSpent = minutesSpent, clientId = clientId, correctCount = correctCount, hintsUsed = hintsUsed)
         else -> CompleteRequest(minutesSpent = minutesSpent, clientId = clientId, attempts = lessonAttempts, hintsUsed = hintsUsed)
     }
@@ -272,10 +273,17 @@ class LessonViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         _state.update { it.copy(isSubmitting = true, submitError = null) }
         viewModelScope.launch {
             try {
-                val knownBest = LegalooRepository.courses.value.firstOrNull { it.id == courseId }?.levels?.firstOrNull { it.id == levelId }?.stars ?: 0
+                val knownBest = LegalooRepository.knownBestStars(courseId, levelId)
                 // Null when offline: the result waits in the sync queue and the app's star rules are shown.
                 val response = LegalooRepository.completeLevel(courseId, levelId, request, localStars = s.localStars)
-                _state.update { it.copy(isSubmitting = false, result = lessonResult(s, response, knownBest)) }
+                val result = lessonResult(s, response, knownBest)
+                // The server pays the coins; offline, a preview until /sync sends the real balance.
+                val coins = when {
+                    !result.showsStars -> null.also { org.ambatujudge.legaloo.data.StudyLog.markStudiedToday() }
+                    response != null -> LegalooRepository.serverCoins(response.coinsEarned, response.coinMultiplier, response.coinsBalance)
+                    else -> LegalooRepository.previewCoins(knownBest, result.bestStars)
+                }
+                _state.update { it.copy(isSubmitting = false, result = result.copy(coins = coins)) }
             } catch (e: ApiException) {
                 _state.update { it.copy(isSubmitting = false, submitError = e.detail) }
             }

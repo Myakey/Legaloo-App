@@ -1,6 +1,7 @@
 package org.ambatujudge.legaloo.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,6 +40,23 @@ import kotlinx.coroutines.delay
 import org.ambatujudge.legaloo.ui.theme.LegalooTheme
 import org.ambatujudge.legaloo.ui.theme.LocalExtraColors
 import org.ambatujudge.legaloo.viewmodel.HomeViewModel
+import org.ambatujudge.legaloo.viewmodel.initialsOf
+import org.ambatujudge.legaloo.data.CoinRules
+import org.ambatujudge.legaloo.data.CoinWallet
+import org.ambatujudge.legaloo.ui.components.BorderStoreDialog
+import org.ambatujudge.legaloo.ui.components.SpinningCoin
+import org.ambatujudge.legaloo.ui.components.formatCoins
+import org.ambatujudge.legaloo.ui.components.pressClickable
+import org.ambatujudge.legaloo.ui.components.pressOffset
+import org.ambatujudge.legaloo.ui.components.rememberPressState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 @Composable
 fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onReminderClick: () -> Unit = {}, onLeaderboardClick: () -> Unit = {}, modifier: Modifier = Modifier) {
@@ -50,6 +68,8 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
     val currentCourse = courses.firstOrNull { it.id == progress.currentCourseId }
     val extra = LocalExtraColors.current
     val flameTransition = rememberInfiniteTransition(label = "flame")
+    val wallet by CoinWallet.state.collectAsState()
+    var storeOpen by rememberSaveable { mutableStateOf(false) }
     val flameScale by flameTransition.animateFloat(initialValue = 1f, targetValue = 1.18f, animationSpec = infiniteRepeatable(animation = tween(durationMillis = 700, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse), label = "flameScale")
     Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(horizontal = 28.dp)) {
         Spacer(Modifier.height(16.dp))
@@ -69,7 +89,7 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
             }
         }
         Spacer(Modifier.height(16.dp))
-        LegalooCard {
+        LegalooCard(modifier = Modifier.enterUp(0)) {
             Text("TARGET HARI INI", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -79,7 +99,7 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
             }
         }
         Spacer(Modifier.height(12.dp))
-        LegalooCard {
+        LegalooCard(modifier = Modifier.enterUp(1)) {
             Text("STREAK MINGGU INI", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(14.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -87,7 +107,7 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
             }
         }
         Spacer(Modifier.height(12.dp))
-        LegalooCard {
+        LegalooCard(modifier = Modifier.enterUp(2)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 // Tapping the stars opens the leaderboard.
                 Column(Modifier.weight(1f).clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "Lihat peringkat") { onLeaderboardClick() }) {
@@ -104,7 +124,11 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
             }
         }
         Spacer(Modifier.height(12.dp))
-        LegalooCard(containerColor = MaterialTheme.colorScheme.primary, borderColor = extra.primaryEdge, edgeColor = extra.primaryEdge) {
+        Box(Modifier.enterUp(3)) {
+            WalletAndStoreRow(coins = wallet.coins, weekly = wallet.weeklyStreak ?: CoinRules.weeklyStreak(progress.streakCount), onOpenStore = { storeOpen = true })
+        }
+        Spacer(Modifier.height(12.dp))
+        LegalooCard(modifier = Modifier.enterUp(4), containerColor = MaterialTheme.colorScheme.primary, borderColor = extra.primaryEdge, edgeColor = extra.primaryEdge) {
             Text("LANJUTKAN PELAJARAN", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.secondary)
             Spacer(Modifier.height(8.dp))
             // Built from the course's levels; progress.currentUnitNumber is a static admin field on the server.
@@ -119,6 +143,93 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
         }
         Spacer(Modifier.height(24.dp))
     }
+    if (storeOpen) {
+        BorderStoreDialog(onDismiss = { storeOpen = false }) {
+            Text(initialsOf(progress.userName), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+/**
+ * The wallet (coins + this week's streak bonus) and the small square store tile that opens the border store popup.
+ */
+@Composable
+private fun WalletAndStoreRow(coins: Int, weekly: Int, onOpenStore: () -> Unit) {
+    val multiplier = CoinRules.multiplier(weekly)
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val cardShape = MaterialTheme.shapes.large
+        Box(Modifier.weight(1f).fillMaxHeight().background(colors.outline, cardShape)) {
+        Column(Modifier.fillMaxSize().padding(bottom = 4.dp).background(colors.surface, cardShape).border(2.dp, colors.outline, cardShape).padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Text("DOMPET KOIN", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = colors.primary)
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SpinningCoin(size = 26.dp)
+                Spacer(Modifier.width(8.dp))
+                val shown by animateIntAsState(coins, tween(700), label = "coins")
+                Text(formatCoins(shown), style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
+            }
+            Spacer(Modifier.height(6.dp))
+            // Streak bonus for this week: ×1.5 from day 3, ×2 on day 5.
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                for (i in 1..CoinRules.WEEKLY_STREAK_MAX) {
+                    Box(Modifier.size(10.dp).background(if (i <= weekly) colors.secondary else colors.surfaceVariant, CircleShape))
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(CoinRules.multiplierLabel(multiplier), style = MaterialTheme.typography.labelLarge, color = if (multiplier > 1) Color(0xFFE8572E) else colors.onSurfaceVariant)
+            }
+            Text(
+                when {
+                    weekly >= 5 -> "Bonus maksimal minggu ini!"
+                    weekly >= 3 -> "${5 - weekly} hari lagi untuk ×2"
+                    else -> "${3 - weekly} hari lagi untuk ×1,5"
+                },
+                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+            )
+        }
+        }
+        StoreTile(onClick = onOpenStore, modifier = Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true))
+    }
+}
+
+/** Small square that wiggles now and then to invite a tap. */
+@Composable
+private fun StoreTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val extra = LocalExtraColors.current
+    val press = rememberPressState(maxDepth = 4.dp)
+    val wiggle = rememberInfiniteTransition(label = "storeWiggle")
+    val angle by wiggle.animateFloat(
+        initialValue = 0f, targetValue = 0f,
+        animationSpec = infiniteRepeatable(keyframes {
+            durationMillis = 3200
+            0f at 0; -10f at 150; 10f at 300; -6f at 450; 0f at 600; 0f at 3200
+        }),
+        label = "angle",
+    )
+    val shape = MaterialTheme.shapes.large
+    Box(modifier.background(extra.secondaryEdge, shape).pressClickable(press, onClick).semantics { contentDescription = "Buka toko bingkai" }) {
+        Column(
+            Modifier.pressOffset(press).fillMaxSize().padding(bottom = 4.dp).background(MaterialTheme.colorScheme.secondary, shape).padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text("🛍️", fontSize = 34.sp, modifier = Modifier.graphicsLayer { rotationZ = angle })
+            Spacer(Modifier.height(4.dp))
+            Text("TOKO", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondary)
+            Text("Bingkai", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondary)
+        }
+    }
+}
+
+/** Cards slide up and fade in one after the other when Home opens. */
+@Composable
+private fun Modifier.enterUp(index: Int): Modifier {
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(60L * index)
+        anim.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 260f))
+    }
+    return this.graphicsLayer { alpha = anim.value.coerceIn(0f, 1f); translationY = (1f - anim.value) * 40.dp.toPx() }
 }
 
   @Composable

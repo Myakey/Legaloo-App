@@ -69,7 +69,27 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.ambatujudge.legaloo.data.EducationLevel
-import org.ambatujudge.legaloo.data.Points
+import org.ambatujudge.legaloo.data.AvatarBorder
+import org.ambatujudge.legaloo.data.BIO_MAX
+import org.ambatujudge.legaloo.data.BorderCatalog
+import org.ambatujudge.legaloo.data.CoinWallet
+import org.ambatujudge.legaloo.ui.components.BorderPreview
+import org.ambatujudge.legaloo.ui.components.BorderStoreDialog
+import org.ambatujudge.legaloo.ui.components.SpinningCoin
+import org.ambatujudge.legaloo.ui.components.avatarBorder
+import org.ambatujudge.legaloo.ui.components.formatCoins
+import org.ambatujudge.legaloo.ui.components.rememberBorderSpin
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import org.ambatujudge.legaloo.data.SessionStore
 import org.ambatujudge.legaloo.data.AuthRepository
 import org.ambatujudge.legaloo.data.LegalooRepository
@@ -90,6 +110,8 @@ fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, modifier: M
     val email = remember { SessionStore.userEmail }
     val educationLevel = remember { SessionStore.educationLevel }
     val photo = remember(state.photo) { state.photo?.asImageBitmap() }
+    val wallet by CoinWallet.state.collectAsState()
+    var storeOpen by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     var loggingOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -116,8 +138,15 @@ fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, modifier: M
         email = email,
         photo = photo,
         streakDays = progress?.streakCount,
-        points = if (courses.isEmpty()) null else Points.total(courses),
-        completedLevels = if (courses.isEmpty()) null else Points.completedLevels(courses),
+        coins = wallet.coins,
+        totalStars = progress?.totalStars,
+        bio = wallet.bio,
+        border = CoinWallet.border(wallet.equippedBorder),
+        // Owned borders stay wearable even after they leave the shop.
+        ownedBorders = wallet.ownedBorders.mapNotNull(CoinWallet::border),
+        onSaveBio = { bio -> scope.launch { saveOnServer(snackbarHostState) { CoinWallet.updateBio(bio) } } },
+        onEquipBorder = { id -> scope.launch { saveOnServer(snackbarHostState) { CoinWallet.equip(id) } } },
+        onOpenStore = { storeOpen = true },
         dailyGoalMinutes = progress?.dailyGoalMinutes,
         loadError = if (loaded) null else state.loadError,
         photoBusy = state.photoBusy,
@@ -153,6 +182,17 @@ fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, modifier: M
         snackbarHostState = snackbarHostState,
         modifier = modifier,
     )
+    if (storeOpen) BorderStoreDialog(onDismiss = { storeOpen = false }) { AvatarFace(photo, progress?.userName ?: SessionStore.userName, MaterialTheme.typography.titleSmall) }
+}
+
+/** Runs a wallet change on the server; its error (e.g. "Biodata maksimal 120 karakter") shows in the snackbar. */
+private suspend fun saveOnServer(snackbar: SnackbarHostState, change: suspend () -> Unit) {
+    try {
+        change()
+    } catch (e: org.ambatujudge.legaloo.data.remote.ApiException) {
+        snackbar.currentSnackbarData?.dismiss()
+        snackbar.showSnackbar(e.detail)
+    }
 }
 
 /** The Profil screen without its ViewModel, so previews and tests can show it with any data. Null numbers show as "-". */
@@ -163,8 +203,8 @@ fun ProfileContent(
     email: String?,
     photo: ImageBitmap?,
     streakDays: Int?,
-    points: Int?,
-    completedLevels: Int?,
+    coins: Int?,
+    totalStars: Int?,
     dailyGoalMinutes: Int?,
     loadError: String?,
     photoBusy: Boolean,
@@ -181,8 +221,18 @@ fun ProfileContent(
     pendingResults: Int = 0,
     /** Logout is sending those results: the dialog stays open and shows "Mengirim…". */
     loggingOut: Boolean = false,
+    /** Short text the student writes about themself (saved on the server with `PATCH /me/profile`). */
+    bio: String = "",
+    /** The equipped avatar border, null for the plain ring. */
+    border: AvatarBorder? = null,
+    ownedBorders: List<AvatarBorder> = emptyList(),
+    onSaveBio: (String) -> Unit = {},
+    onEquipBorder: (String?) -> Unit = {},
+    onOpenStore: () -> Unit = {},
 ) {
     var choosing by rememberSaveable { mutableStateOf(false) }
+    var choosingBorder by rememberSaveable { mutableStateOf(false) }
+    var editingBio by rememberSaveable { mutableStateOf(false) }
     var confirming by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
 
@@ -191,28 +241,39 @@ fun ProfileContent(
             Spacer(Modifier.height(16.dp))
             Text("Profil", style = MaterialTheme.typography.headlineMedium, color = colors.onBackground)
             Spacer(Modifier.height(20.dp))
-            ProfilePhoto(photo = photo, name = name, busy = photoBusy, onClick = { choosing = true }, modifier = Modifier.align(Alignment.CenterHorizontally))
+            ProfilePhoto(photo = photo, name = name, busy = photoBusy, border = border, onClick = { choosing = true }, modifier = Modifier.align(Alignment.CenterHorizontally))
             Spacer(Modifier.height(6.dp))
-            Text(
-                "Ganti foto",
-                style = MaterialTheme.typography.labelLarge,
-                color = colors.primary,
-                modifier = Modifier.align(Alignment.CenterHorizontally).clip(MaterialTheme.shapes.small).clickable { choosing = true }.padding(horizontal = 10.dp, vertical = 4.dp),
-            )
+            Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Ganti foto",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.primary,
+                    modifier = Modifier.clip(MaterialTheme.shapes.small).clickable { choosing = true }.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+                Text("·", color = colors.onSurfaceVariant)
+                Text(
+                    "Pilih bingkai",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.primary,
+                    modifier = Modifier.clip(MaterialTheme.shapes.small).clickable { choosingBorder = true }.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
             Spacer(Modifier.height(8.dp))
             Text(name ?: "-", style = MaterialTheme.typography.titleLarge, color = colors.onBackground, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
             if (email != null) {
                 Text(email, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
             }
+            Spacer(Modifier.height(14.dp))
+            BioSection(bio = bio, onEdit = { editingBio = true })
             if (educationLevel != null) {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
                 EducationLevelCard(educationLevel)
             }
             Spacer(Modifier.height(20.dp))
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(Icons.Filled.LocalFireDepartment, colors.secondary, streakDays, "hari streak", Modifier.weight(1f).fillMaxHeight())
-                StatCard(Icons.Filled.Star, colors.secondary, points, "poin", Modifier.weight(1f).fillMaxHeight())
-                StatCard(Icons.Filled.CheckCircle, colors.primary, completedLevels, "level selesai", Modifier.weight(1f).fillMaxHeight())
+                StatCard({ Icon(Icons.Filled.LocalFireDepartment, contentDescription = null, tint = colors.secondary, modifier = Modifier.size(26.dp)) }, streakDays, "hari streak", Modifier.weight(1f).fillMaxHeight(), index = 0)
+                StatCard({ Icon(Icons.Filled.Star, contentDescription = null, tint = Color(0xFFFAB826), modifier = Modifier.size(26.dp)) }, totalStars, "bintang", Modifier.weight(1f).fillMaxHeight(), index = 1)
+                StatCard({ SpinningCoin(size = 26.dp) }, coins, "koin", Modifier.weight(1f).fillMaxHeight().clickable(onClickLabel = "Buka toko", onClick = onOpenStore), index = 2)
             }
             if (loadError != null) {
                 Spacer(Modifier.height(8.dp))
@@ -256,8 +317,23 @@ fun ProfileContent(
                 onPickPhoto = { choosing = false; onPickPhoto() },
                 onRemovePhoto = { choosing = false; onRemovePhoto() },
                 onCancel = { choosing = false },
+                onChooseBorder = { choosing = false; choosingBorder = true },
             )
         }
+    }
+
+    if (choosingBorder) {
+        ModalBottomSheet(onDismissRequest = { choosingBorder = false }, containerColor = colors.surface) {
+            BorderSheet(
+                photo = photo, name = name, owned = ownedBorders, equipped = border,
+                onEquip = onEquipBorder,
+                onOpenStore = { choosingBorder = false; onOpenStore() },
+            )
+        }
+    }
+
+    if (editingBio) {
+        BioDialog(initial = bio, onSave = { onSaveBio(it); editingBio = false }, onDismiss = { editingBio = false })
     }
 
     if (confirming) {
@@ -281,21 +357,27 @@ fun ProfileContent(
 }
 
 @Composable
-private fun ProfilePhoto(photo: ImageBitmap?, name: String?, busy: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ProfilePhoto(photo: ImageBitmap?, name: String?, busy: Boolean, border: AvatarBorder?, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    val spin = rememberBorderSpin(border)
+    // A small squish when tapped.
+    val squish = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
     Box(
-        modifier.size(116.dp)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Ganti foto", onClick = onClick)
+        modifier.size(122.dp)
+            .graphicsLayer { scaleX = squish.value; scaleY = squish.value }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Ganti foto") {
+                scope.launch { squish.snapTo(0.92f); squish.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 500f)) }
+                onClick()
+            }
             .semantics { contentDescription = "Foto profil" },
     ) {
         Box(
-            Modifier.size(112.dp).align(Alignment.Center).clip(CircleShape).background(colors.primaryContainer).border(4.dp, colors.secondary, CircleShape),
+            Modifier.size(118.dp).align(Alignment.Center).avatarBorder(border, width = if (border == null) 4.dp else 9.dp, default = colors.secondary, spin = spin),
             contentAlignment = Alignment.Center,
         ) {
-            if (photo != null) {
-                Image(photo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            } else {
-                Text(initialsOf(name), style = MaterialTheme.typography.headlineMedium, color = colors.primary)
+            Box(Modifier.size(if (border == null) 110.dp else 100.dp).clip(CircleShape).background(colors.primaryContainer), contentAlignment = Alignment.Center) {
+                AvatarFace(photo, name)
             }
             if (busy) {
                 Box(Modifier.fillMaxSize().background(colors.surface.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
@@ -313,30 +395,35 @@ private fun ProfilePhoto(photo: ImageBitmap?, name: String?, busy: Boolean, onCl
 }
 
 @Composable
-private fun StatCard(icon: ImageVector, tint: Color, value: Int?, label: String, modifier: Modifier = Modifier) {
+private fun StatCard(icon: @Composable () -> Unit, value: Int?, label: String, modifier: Modifier = Modifier, index: Int = 0) {
+    // Pops in one after the other, and the number counts up.
+    val pop = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { delay(120L * index); pop.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 300f)) }
+    val counted by animateIntAsState(value ?: 0, tween(800), label = "stat")
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.large
-    Box(modifier.background(colors.outline, shape)) {
+    Box(modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }.background(colors.outline, shape)) {
         Column(
             Modifier.fillMaxSize().padding(bottom = 4.dp).background(colors.surface, shape).border(2.dp, colors.outline, shape).padding(horizontal = 6.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
+            icon()
             Spacer(Modifier.height(2.dp))
-            Text(value?.toString() ?: "-", style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
+            Text(if (value == null) "-" else formatCoins(counted), style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
             Text(label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
         }
     }
 }
 
 @Composable
-private fun PhotoSheet(hasPhoto: Boolean, onTakePhoto: () -> Unit, onPickPhoto: () -> Unit, onRemovePhoto: () -> Unit, onCancel: () -> Unit) {
+private fun PhotoSheet(hasPhoto: Boolean, onTakePhoto: () -> Unit, onPickPhoto: () -> Unit, onRemovePhoto: () -> Unit, onCancel: () -> Unit, onChooseBorder: () -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Ganti foto profil", style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
         Text("Foto hanya disimpan di HP ini.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         SheetOption(Icons.Outlined.PhotoCamera, "Ambil foto", "Buka kamera HP", onClick = onTakePhoto)
         SheetOption(Icons.Outlined.PhotoLibrary, "Pilih dari galeri", "Pakai foto yang sudah ada", onClick = onPickPhoto)
+        SheetOption(Icons.Outlined.AutoAwesome, "Pilih bingkai", "Hias fotomu dengan bingkai dari toko", onClick = onChooseBorder)
         if (hasPhoto) SheetOption(Icons.Outlined.Delete, "Hapus foto", "Kembali ke inisial nama", danger = true, onClick = onRemovePhoto)
         TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             Text("BATAL", style = MaterialTheme.typography.labelLarge, color = colors.primary)
@@ -390,7 +477,7 @@ private fun EducationLevelCard(level: EducationLevel) {
 private fun ProfilePreviewContent() {
     ProfileContent(
         name = "Budi Santoso", email = "budi@legaloo.id", photo = null,
-        streakDays = 7, points = 30, completedLevels = 3, dailyGoalMinutes = 10,
+        streakDays = 7, coins = 30, totalStars = 3, dailyGoalMinutes = 10, bio = "Kelas 5, ingin jadi hakim!",
         loadError = null, photoBusy = false,
         onRetry = {}, onTakePhoto = {}, onPickPhoto = {}, onRemovePhoto = {}, onLogout = {},
     )
@@ -406,4 +493,101 @@ private fun ProfileScreenPreview() {
 @Composable
 private fun ProfileScreenDarkPreview() {
     LegalooTheme(darkTheme = true) { ProfilePreviewContent() }
+}
+
+/** The short bio under the name. Tap to edit (max [BIO_MAX] characters). */
+@Composable
+private fun BioSection(bio: String, onEdit: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.large
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(2.dp, colors.outline, shape)
+            .clickable(onClickLabel = "Ubah biodata", onClick = onEdit).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("BIODATA", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = colors.primary)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                bio.ifBlank { "Tulis sedikit tentang dirimu, misalnya cita-citamu." },
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (bio.isBlank()) colors.onSurfaceVariant else colors.onSurface,
+            )
+        }
+        Icon(Icons.Outlined.Edit, contentDescription = null, tint = colors.primary, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun BioDialog(initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Biodata") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(BIO_MAX) },
+                    placeholder = { Text("Contoh: Kelas 5, suka membaca, ingin jadi hakim!") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("${text.length}/$BIO_MAX", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.End).padding(top = 4.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(text) }) { Text("Simpan") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+    )
+}
+
+/** Owned borders to choose from, plus "Tanpa bingkai" and a link to the store. */
+@Composable
+private fun BorderSheet(
+    photo: ImageBitmap?,
+    name: String?,
+    owned: List<AvatarBorder>,
+    equipped: AvatarBorder?,
+    onEquip: (String?) -> Unit,
+    onOpenStore: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Pilih bingkai", style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
+        Text(
+            if (owned.isEmpty()) "Kamu belum punya bingkai. Beli di toko dengan koin dari bintangmu!" else "Bingkai yang sudah kamu beli.",
+            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+        )
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            BorderChoice(null, "Tanpa bingkai", selected = equipped == null, photo = photo, name = name) { onEquip(null) }
+            owned.forEach { b -> BorderChoice(b, b.name, selected = equipped?.id == b.id, photo = photo, name = name) { onEquip(b.id) } }
+        }
+        LegalooButton(text = "KE TOKO BINGKAI", onClick = onOpenStore, fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun BorderChoice(border: AvatarBorder?, label: String, selected: Boolean, photo: ImageBitmap?, name: String?, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val scale by animateFloatAsState(if (selected) 1.08f else 1f, spring(dampingRatio = 0.45f, stiffness = 500f), label = "choiceScale")
+    Column(
+        Modifier.width(84.dp).clip(MaterialTheme.shapes.medium).clickable(onClick = onClick).padding(vertical = 6.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        BorderPreview(border, size = 68.dp) { AvatarFace(photo, name, MaterialTheme.typography.titleSmall) }
+        Spacer(Modifier.height(6.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) colors.primary else colors.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 2)
+        if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "Dipakai", tint = colors.primary, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** The photo, or the initials when there is none. Fills its (circular) parent. */
+@Composable
+internal fun AvatarFace(photo: ImageBitmap?, name: String?, textStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.headlineMedium) {
+    if (photo != null) {
+        Image(photo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(CircleShape))
+    } else {
+        Text(initialsOf(name), style = textStyle, color = MaterialTheme.colorScheme.primary)
+    }
 }

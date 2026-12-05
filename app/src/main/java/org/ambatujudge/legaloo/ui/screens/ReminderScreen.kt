@@ -56,7 +56,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import org.ambatujudge.legaloo.data.StudyLog
+import org.ambatujudge.legaloo.notifications.ReminderMessages
+import org.ambatujudge.legaloo.notifications.ReminderScheduler
+import org.ambatujudge.legaloo.notifications.ReminderSettings
 import kotlinx.coroutines.launch
 import org.ambatujudge.legaloo.ui.components.NotificationHelper
 import org.ambatujudge.legaloo.ui.components.pressClickable
@@ -65,49 +72,62 @@ import org.ambatujudge.legaloo.ui.components.rememberPressState
 import org.ambatujudge.legaloo.ui.theme.LegalooTheme
 import org.ambatujudge.legaloo.ui.theme.LocalExtraColors
 
-private data class ReminderMessage(val label: String, val title: String, val body: String)
-
-private val reminderMessages = listOf(
-    ReminderMessage("Ramah", "Waktunya belajar hukum! 📚", "Lanjutkan \"Hak dan Kewajiban\", tinggal sedikit lagi."),
-    ReminderMessage("Pak Singa", "Pak Singa kangen kamu! 🦁", "Ayo kita lanjut, jangan putus streak 7 harimu!"),
-    ReminderMessage("Singkat", "Streak-mu menunggu 🔥", "Belajar 10 menit hari ini yuk."),
-)
-
 private val dayLabels = listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
 
 @Composable
 fun ReminderScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
-    var enabled by rememberSaveable { mutableStateOf(false) }
-    var permissionGranted by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    // The saved reminder (alarm included) is the starting point; nothing changes until SIMPAN.
+    val saved = remember { ReminderScheduler.load(context) }
+    var enabled by rememberSaveable { mutableStateOf(saved.enabled) }
     var showPermissionDialog by rememberSaveable { mutableStateOf(false) }
-    var hour by rememberSaveable { mutableIntStateOf(19) }
-    var minute by rememberSaveable { mutableIntStateOf(0) }
-    var days by rememberSaveable { mutableStateOf(setOf(0, 1, 2, 3, 4)) }
-    var messageIndex by rememberSaveable { mutableIntStateOf(0) }
+    var hour by rememberSaveable { mutableIntStateOf(saved.hour) }
+    var minute by rememberSaveable { mutableIntStateOf(saved.minute) }
+    var days by rememberSaveable { mutableStateOf(saved.days) }
+    var messageIndex by rememberSaveable { mutableIntStateOf(saved.messageIndex) }
     var isSaving by remember { mutableStateOf(false) }
+    var exactAllowed by remember { mutableStateOf(ReminderScheduler.canBeExact(context)) }
+    val streak = remember { StudyLog.streak(context) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    val context = LocalContext.current
     LaunchedEffect(Unit) { NotificationHelper.createChannel(context) }
 
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            val msg = reminderMessages[messageIndex]
-            NotificationHelper.show(context, msg.title, msg.body)
-        } else {
-            scope.launch {
-                snackbarHostState.currentSnackbarData?.dismiss()
-                snackbarHostState.showSnackbar("Izin notifikasi ditolak. Aktifkan lewat Pengaturan.")
-            }
+    fun snackbar(text: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(text)
         }
+    }
+
+    fun persist(settings: ReminderSettings) {
+        val next = ReminderScheduler.save(context, settings)
+        snackbar(
+            when {
+                !settings.enabled -> "Pengingat dimatikan"
+                next == null -> "Pilih minimal satu hari"
+                else -> "Pengingat berikutnya: ${ReminderScheduler.describe(next)}"
+            },
+        )
+    }
+
+    // The real Android permission (Android 13+). Granted turns the reminder on; refused explains where to change it.
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) enabled = true
+        else snackbar("Izin notifikasi ditolak. Aktifkan lewat Pengaturan.")
+    }
+    // Back from the "Alarm & pengingat" settings page.
+    val exactLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        exactAllowed = ReminderScheduler.canBeExact(context)
+        ReminderScheduler.reschedule(context)
     }
 
     // Validasi: pengingat aktif wajib punya minimal 1 hari
     val daysError = enabled && days.isEmpty()
-    val canSave = enabled && !daysError && !isSaving
+    val canSave = !daysError && !isSaving
     val timeText = "%02d.%02d".format(hour, minute)
+    val message = ReminderMessages.get(messageIndex)
 
     Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -129,7 +149,7 @@ fun ReminderScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 // Pratinjau notifikasi
-                NotificationPreview(message = reminderMessages[messageIndex], dimmed = !enabled)
+                NotificationPreview(title = message.title, body = message.bodyFor(streak), dimmed = !enabled)
 
                 // Switch utama
                 SectionCard {
@@ -144,11 +164,34 @@ fun ReminderScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         Switch(
                             checked = enabled,
                             onCheckedChange = { want ->
-                                // Mockup izin notifikasi (hanya sekali)
-                                if (want && !permissionGranted) showPermissionDialog = true else enabled = want
+                                when {
+                                    // Explain first, then ask Android (the dialog below).
+                                    want && !NotificationHelper.hasPermission(context) -> showPermissionDialog = true
+                                    want -> enabled = true
+                                    else -> { enabled = false; persist(ReminderSettings(false, hour, minute, days, messageIndex)) }
+                                }
                             },
                             colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
                         )
+                    }
+                    if (enabled) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Tidak dikirim kalau kamu sudah belajar hari itu, jadi streak-mu aman. 🔥",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (enabled && !exactAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Agar tepat waktu, izinkan \"Alarm & pengingat\" untuk Legaloo.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = {
+                            runCatching {
+                                exactLauncher.launch(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+                            }
+                        }) { Text("BUKA PENGATURAN", style = MaterialTheme.typography.labelLarge) }
                     }
                 }
 
@@ -183,7 +226,7 @@ fun ReminderScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 // Gaya pesan
                 SectionCard(dimmed = !enabled) {
                     SectionTitle("Gaya pesan")
-                    reminderMessages.forEachIndexed { index, msg ->
+                    ReminderMessages.all.forEachIndexed { index, msg ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(enabled = enabled) { messageIndex = index },
                             verticalAlignment = Alignment.CenterVertically,
@@ -205,8 +248,7 @@ fun ReminderScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     text = "COBA NOTIFIKASI", outlined = true,
                     onClick = {
                         if (NotificationHelper.hasPermission(context)) {
-                            val msg = reminderMessages[messageIndex]
-                            NotificationHelper.show(context, msg.title, msg.body)
+                            NotificationHelper.show(context, message.title, message.bodyFor(streak))
                         } else {
                             permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
@@ -215,13 +257,9 @@ fun ReminderScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 ReminderButton(
                     text = "SIMPAN PENGINGAT", loading = isSaving, enabled = canSave,
                     onClick = {
-                        scope.launch {
-                            isSaving = true
-                            delay(800)
-                            isSaving = false
-                            snackbarHostState.currentSnackbarData?.dismiss()
-                            snackbarHostState.showSnackbar("Pengingat disimpan untuk pukul $timeText")
-                        }
+                        isSaving = true
+                        persist(ReminderSettings(enabled, hour, minute, days, messageIndex))
+                        isSaving = false
                     },
                 )
             }
@@ -237,14 +275,17 @@ fun ReminderScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
-    // Dialog izin (mockup)
+    // Penjelasan sebelum izin Android (mockup dipertahankan), lalu dialog izin asli dari sistem.
     if (showPermissionDialog) {
         AlertDialog(
             onDismissRequest = { showPermissionDialog = false },
             title = { Text("Izinkan Legaloo mengirim notifikasi?") },
             text = { Text("Notifikasi dipakai untuk mengingatkanmu melanjutkan kursus.") },
             confirmButton = {
-                TextButton(onClick = { permissionGranted = true; enabled = true; showPermissionDialog = false }) { Text("Izinkan") }
+                TextButton(onClick = {
+                    showPermissionDialog = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) else enabled = true
+                }) { Text("Izinkan") }
             },
             dismissButton = {
                 TextButton(onClick = { showPermissionDialog = false }) { Text("Jangan izinkan") }
@@ -256,7 +297,7 @@ fun ReminderScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 /* ---------- Komponen ---------- */
 
 @Composable
-private fun NotificationPreview(message: ReminderMessage, dimmed: Boolean) {
+private fun NotificationPreview(title: String, body: String, dimmed: Boolean) {
     Column(modifier = Modifier.alpha(if (dimmed) 0.5f else 1f)) {
         Text("PRATINJAU NOTIFIKASI", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
@@ -275,8 +316,8 @@ private fun NotificationPreview(message: ReminderMessage, dimmed: Boolean) {
             Spacer(Modifier.width(12.dp))
             Column {
                 Text("Legaloo • sekarang", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(message.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                Text(message.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             }
         }
     }

@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.key
+import org.ambatujudge.legaloo.data.Course
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.QuestionMark
 import androidx.compose.material.icons.filled.Work
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -113,13 +119,22 @@ fun CourseContentScreen(
                     maxStars = course.maxStars,
                     modifier = Modifier.padding(start = 19.dp, end = 19.dp, top = 10.dp),
                 )
-                LazyColumn(
+                if (course.usesSchoolMap()) {
+                    SchoolMap(
+                        course = course,
+                        onLockedClick = { index, level -> showSnackbar(lockedMessage(index, level)) },
+                        onStartLesson = onStartLesson,
+                        onOpenJudge = onOpenJudge,
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp),
+                    )
+                } else LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(top = 56.dp, bottom = 32.dp),
                 ) {
                     itemsIndexed(course.levels, key = { _, level -> level.id }) { index, level ->
                         LevelRow(
                             level = level,
+                            index = index,
                             xOffset = nodeOffsets[index % nodeOffsets.size].dp,
                             onLockedClick = { showSnackbar(lockedMessage(index, level)) },
                             onStartClick = { onStartLesson(level.id) },
@@ -200,7 +215,7 @@ private fun JudgeCard(stars: Int, maxStars: Int, onClick: () -> Unit, modifier: 
 
 /** Snackbar for a locked node. A locked first unit means the whole chapter waits for the previous exam. */
 internal fun lockedMessage(index: Int, level: LevelNode): String =
-    if (index == 0 && level.unitKind != null) "Raih nilai ≥ 70 di ujian bab sebelumnya" else "Selesaikan level sebelumnya dulu ya!"
+    if (index == 0 && level.unitKind != null) "Raih minimal 1 bintang di ujian bab sebelumnya" else "Selesaikan level sebelumnya dulu ya!"
 
 /** Small name under a unit node; null for old content without units. */
 internal fun unitName(kind: UnitKind?): String? = when (kind) {
@@ -209,26 +224,84 @@ internal fun unitName(kind: UnitKind?): String? = when (kind) {
     UnitKind.QUIZ -> "Kuis"
     UnitKind.ADVANCED -> "Lanjutan"
     UnitKind.EXAM -> "Ujian"
+    UnitKind.PRACTICE -> "Praktik"
     null -> null
 }
 
 /** Stars show only on levels that give them: units 3 and 5, or any old level without a unit. */
 internal fun LevelNode.showsStars(): Boolean = state == LevelState.COMPLETED && (unitKind?.givesStars ?: true)
 
+/** SD chapter 1 gets the decorated school-yard map; every other chapter keeps the plain one. */
+internal fun Course.usesSchoolMap(): Boolean = educationLevel == "SD" && number == 1
+
+/** Level map drawn as a road to school (see [SchoolMapScenery]); rows follow [SchoolMapLayout]. */
 @Composable
-private fun LevelRow(level: LevelNode, xOffset: Dp, onLockedClick: () -> Unit, onStartClick: () -> Unit) {
-    Box(modifier = Modifier.fillMaxWidth().height(if (level.unitKind != null) 128.dp else 110.dp), contentAlignment = Alignment.TopCenter) {
+private fun SchoolMap(
+    course: Course,
+    onLockedClick: (Int, LevelNode) -> Unit,
+    onStartLesson: (levelId: Int) -> Unit,
+    onOpenJudge: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.verticalScroll(rememberScrollState())) {
+        SchoolMapScenery(levels = course.levels, modifier = Modifier.matchParentSize())
+        Column(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.height(SchoolMapLayout.TopPad))
+            course.levels.forEachIndexed { index, level ->
+                key(level.id) {
+                    LevelRow(
+                        level = level,
+                        index = index,
+                        xOffset = SchoolMapLayout.xOffset(index),
+                        onLockedClick = { onLockedClick(index, level) },
+                        onStartClick = { onStartLesson(level.id) },
+                        rowHeight = SchoolMapLayout.RowHeight,
+                        onScenery = true,
+                    )
+                }
+            }
+            Spacer(Modifier.height(SchoolMapLayout.SchoolHeight))
+            if (course.judgeUnlocked) {
+                JudgeCard(stars = course.judgeStars, maxStars = course.judgeMaxStars, onClick = onOpenJudge, modifier = Modifier.padding(horizontal = 19.dp, vertical = 8.dp))
+            }
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+/** On the painted map, labels and stars sit on a light pill so they stay readable over grass and road. */
+private fun Modifier.sceneryPill(enabled: Boolean, color: Color): Modifier =
+    if (enabled) background(color, CircleShape).padding(horizontal = 10.dp, vertical = 2.dp) else this
+
+@Composable
+private fun LevelRow(
+    level: LevelNode,
+    xOffset: Dp,
+    onLockedClick: () -> Unit,
+    onStartClick: () -> Unit,
+    index: Int = 0,
+    rowHeight: Dp? = null,
+    onScenery: Boolean = false,
+) {
+    val pill = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+    // Nodes pop in one after the other when the map opens.
+    val pop = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(70L * index)
+        pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 320f))
+    }
+    Box(modifier = Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value; alpha = pop.value.coerceIn(0f, 1f) }.fillMaxWidth().height(rowHeight ?: if (level.unitKind != null) 128.dp else 110.dp), contentAlignment = Alignment.TopCenter) {
         Column(modifier = Modifier.offset(x = xOffset), horizontalAlignment = Alignment.CenterHorizontally) {
             Box {
                 LevelNodeView(level = level, onLockedClick = onLockedClick, onStartClick = onStartClick)
                 level.examScore?.let { ScoreBadge(it, Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-8).dp)) }
             }
             unitName(level.unitKind)?.let {
-                Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.offset(y = 4.dp))
+                Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.offset(y = 4.dp).sceneryPill(onScenery, pill))
             }
             // Best result so far, kept on the map (stars never go down).
             if (level.showsStars()) {
-                Row(modifier = Modifier.offset(y = 4.dp)) {
+                Row(modifier = Modifier.offset(y = if (onScenery) 6.dp else 4.dp).sceneryPill(onScenery, pill)) {
                     for (i in 0 until 3) {
                         Icon(
                             Icons.Filled.Star,
@@ -282,6 +355,7 @@ private fun nodeIcon(level: LevelNode): ImageVector = when (level.unitKind) {
     UnitKind.QUIZ -> Icons.Filled.QuestionMark
     UnitKind.ADVANCED -> Icons.Filled.Work
     UnitKind.EXAM -> Icons.Filled.EmojiEvents
+    UnitKind.PRACTICE -> Icons.Filled.TouchApp
     null -> if (level.type == LevelType.LESSON) Icons.Filled.Star else Icons.Filled.FitnessCenter
 }
 
@@ -367,4 +441,22 @@ private fun ActiveNode(icon: ImageVector, onClick: () -> Unit) {
 @android.annotation.SuppressLint("ViewModelConstructorInComposable")
 private fun CourseContentScreenPreview() {
     LegalooTheme { CourseContentScreen(courseId = 1, viewModel = CourseViewModel()) }
+}
+
+@Preview(showBackground = true, widthDp = 395, heightDp = 1400)
+@Composable
+private fun SchoolMapPreview() {
+    val kinds = listOf(UnitKind.INTRO, UnitKind.ILLUSTRATED, UnitKind.QUIZ, UnitKind.ADVANCED, UnitKind.PRACTICE, UnitKind.EXAM)
+    val levels = kinds.mapIndexed { i, kind ->
+        LevelNode(
+            id = i + 1, type = LevelType.LESSON, unitKind = kind,
+            state = when { i < 3 -> LevelState.COMPLETED; i == 3 -> LevelState.ACTIVE; else -> LevelState.LOCKED },
+            stars = if (kind == UnitKind.QUIZ) 3 else 0,
+        )
+    }
+    val course = Course(
+        id = 1, number = 1, title = "Mengenal Aturan dan Hukum", progress = 0.5f, unitLabel = "", isCurrent = true,
+        levels = levels, stars = 3, maxStars = 9, educationLevel = "SD",
+    )
+    LegalooTheme { SchoolMap(course = course, onLockedClick = { _, _ -> }, onStartLesson = {}, onOpenJudge = {}) }
 }

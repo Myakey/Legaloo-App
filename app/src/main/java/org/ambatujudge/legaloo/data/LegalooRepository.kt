@@ -58,15 +58,19 @@ object LegalooRepository {
     var lastExamQuestions: List<StepContent.Quiz> = emptyList()
         private set
 
+    /** Coins paid for [lastExamResult], null when it earned no new stars. */
+    var lastExamCoins: CoinReward? = null
+        private set
+
     /** `GET /courses`; offline, the last copy plus unsynced results. Throws only when there is no copy either. */
     suspend fun refreshCourses() {
         try {
             val list = ApiClient.get<List<Course>>("/courses")
             dao?.saveCache(CacheEntity(KEY_COURSES, json.encodeToString(coursesSerializer, list), System.currentTimeMillis()))
-            _courses.value = withPending(list)
+            publish(withPending(list))
         } catch (e: ApiException) {
             val cached = if (e.status == 0) cached(KEY_COURSES, coursesSerializer) else null
-            _courses.value = withPending(cached ?: throw e)
+            publish(withPending(cached ?: throw e))
         }
     }
 
@@ -76,6 +80,7 @@ object LegalooRepository {
             val p = ApiClient.get<UserProgress>("/me/progress")
             saveProgress(p)
             _progress.value = p
+            StudyLog.onProgress(p)
         } catch (e: ApiException) {
             _progress.value = (if (e.status == 0) cached(KEY_PROGRESS, UserProgress.serializer()) else null) ?: throw e
         }
@@ -116,7 +121,7 @@ object LegalooRepository {
                     courseId = courseId, levelId = levelId, stars = localStars, createdAt = System.currentTimeMillis(),
                 ),
             )
-            _courses.value = withPending(_courses.value)
+            publish(withPending(_courses.value))
             onQueued?.invoke()
             null
         }
@@ -153,9 +158,11 @@ object LegalooRepository {
             val response = ApiClient.post<SyncRequest, SyncResponse>("/sync", SyncRequest(events))
             val done = answeredIds(response.results)
             store.remove(done)
+            // The server's balance replaces the coins previewed offline (no second animation).
+            CoinWallet.onServerCoins(null, null, response.coinsBalance, CoinRules.weeklyStreak(response.progress.streakCount), animate = false)
             store.saveCache(CacheEntity(KEY_COURSES, json.encodeToString(coursesSerializer, response.courses), System.currentTimeMillis()))
             saveProgress(response.progress)
-            _courses.value = withPending(response.courses)
+            publish(withPending(response.courses))
             _progress.value = response.progress
             if (done.isEmpty()) return store.pendingCount() // nothing moved: stop instead of looping
         }
@@ -243,6 +250,7 @@ object LegalooRepository {
             ExamSubmitRequest(answers, minutesSpent.coerceIn(0, 60)),
         )
         applyUpdate(result.course, result.progress)
+        lastExamCoins = serverCoins(result.coinsEarned, result.coinMultiplier, result.coinsBalance)
         lastExamQuestions = questions
         _lastExamResult.value = result
         if (result.nextCourseUnlocked) {
@@ -296,11 +304,33 @@ object LegalooRepository {
     fun markNoTokens() = _progress.update { it?.copy(tokensLeft = 0) }
 
     private fun applyUpdate(course: Course, progress: UserProgress) {
-        _courses.update { list ->
-            if (list.none { it.id == course.id }) list + course
-            else list.map { if (it.id == course.id) course else it }
-        }
+        val list = _courses.value
+        publish(if (list.none { it.id == course.id }) list + course else list.map { if (it.id == course.id) course else it })
         _progress.value = progress
+        StudyLog.onProgress(progress)
+    }
+
+    private fun publish(list: List<Course>) {
+        _courses.value = list
+    }
+
+    /** Best stars of a level on the current map, 0 if unknown. */
+    fun knownBestStars(courseId: Int, levelId: Int): Int =
+        _courses.value.firstOrNull { it.id == courseId }?.levels?.firstOrNull { it.id == levelId }?.stars ?: 0
+
+    /**
+     * The coins the server paid in an answer: the wallet takes its balance and the coin animation plays.
+     * Also marks today as studied. Call after [progress] holds the progress after the play.
+     */
+    fun serverCoins(earned: Int?, multiplier: Double?, balance: Int?): CoinReward? {
+        StudyLog.markStudiedToday()
+        return CoinWallet.onServerCoins(earned, multiplier, balance, CoinRules.weeklyStreak(_progress.value?.streakCount ?: 0))
+    }
+
+    /** Offline: previews the coins for a queued star result until `/sync` sends the real balance. */
+    fun previewCoins(previousBest: Int, newBest: Int): CoinReward? {
+        StudyLog.markStudiedToday()
+        return CoinWallet.preview(previousBest, newBest, _progress.value?.streakCount ?: 0)
     }
 
     /**

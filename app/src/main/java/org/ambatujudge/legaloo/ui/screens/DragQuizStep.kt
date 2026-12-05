@@ -48,6 +48,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -77,6 +80,8 @@ import kotlin.math.sin
 private const val SCENE_CROSSING = DragScenes.CROSSING_STREET
 private const val REACTION_SAFE_CROSS = DragScenes.SAFE_CROSS
 private const val REACTION_CAR_HONK = DragScenes.CAR_HONK
+private const val SCENE_CLASSROOM = DragScenes.CLASSROOM
+private const val REACTION_DROP_IN = DragScenes.DROP_IN
 
 private val CorrectGreen = Color(0xFF2E9E5B)
 private val Sky = Color(0xFFEAF3FF)
@@ -120,6 +125,7 @@ private fun DragScene(drag: StepContent.Drag, droppedZone: Int, checked: Boolean
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val crossing = drag.scene == SCENE_CROSSING
+    val classroom = drag.scene == SCENE_CLASSROOM
     val start = Offset(drag.item.startX, drag.item.startY)
 
     // Posisi kaki tokoh, dalam pecahan adegan.
@@ -137,18 +143,40 @@ private fun DragScene(drag: StepContent.Drag, droppedZone: Int, checked: Boolean
     var lightGreen by remember { mutableStateOf(false) }
     var safeBadge by remember { mutableStateOf(false) }
     var replay by remember { mutableIntStateOf(0) }
+    // DROP_IN: the item shrinks into its place; the bin lid opens and sparkles.
+    val dropScale = remember { Animatable(1f) }
+    val binOpen = remember { Animatable(0f) }
+    val sparkle = remember { Animatable(0f) }
 
     fun zoneAt(p: Offset) = drag.zones.indexOfFirst { it.contains(p.x, p.y) }
     fun centerOf(z: DragZone) = Offset(z.x + z.w / 2, z.y + z.h * 0.6f)
 
     LaunchedEffect(checked, droppedZone, replay) {
         carX.snapTo(-1f); honk.snapTo(0f); confetti.snapTo(0f); redFlash.snapTo(0f); kidJump.snapTo(0f); wiggle.snapTo(0f)
+        dropScale.snapTo(1f); binOpen.snapTo(0f); sparkle.snapTo(0f)
         lightGreen = false; safeBadge = false
         val zone = drag.zones.getOrNull(droppedZone)
         if (!checked || zone == null) { kid.snapTo(start); return@LaunchedEffect }
         if (replay > 0 || zoneAt(kid.value) != droppedZone) kid.snapTo(centerOf(zone))
 
         when {
+            zone.correct && zone.reaction == REACTION_DROP_IN -> {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val target = Offset(zone.x + zone.w / 2, zone.y + zone.h * 0.45f)
+                val intoBin = zone.x > 0.6f // the bin is on the right; the shelf has no lid
+                coroutineScope {
+                    if (intoBin) launch { binOpen.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 400f)) }
+                    launch { kidJump.animateTo(1f, tween(180)); kidJump.animateTo(0f, tween(220)) }
+                    kid.animateTo(target, tween(420, easing = FastOutSlowInEasing))
+                }
+                dropScale.animateTo(0f, tween(260))
+                coroutineScope {
+                    launch { binOpen.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 500f)) }
+                    if (intoBin) launch { sparkle.animateTo(1f, tween(600)) }
+                }
+                safeBadge = true
+                confetti.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
+            }
             zone.correct -> {
                 lightGreen = true
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -206,8 +234,12 @@ private fun DragScene(drag: StepContent.Drag, droppedZone: Int, checked: Boolean
         val hovered = if (dragging) zoneAt(kid.value) else -1
 
         Canvas(Modifier.matchParentSize()) {
-            if (crossing) drawCrossingStreet(lightGreen) else drawRect(Sky)
-            if (dragging || !crossing) drawZones(drag.zones, hovered, strong = !crossing)
+            when {
+                crossing -> drawCrossingStreet(lightGreen)
+                classroom -> drawClassroom(binOpen.value, sparkle.value)
+                else -> drawRect(Sky)
+            }
+            if (dragging || (!crossing && !classroom)) drawZones(drag.zones, hovered, strong = !crossing && !classroom)
             if (carX.value > -0.9f) drawCar(carX.value * size.width + carShake.value * 4f, carY * size.height, carFacesLeft, skid = honk.value)
         }
 
@@ -220,8 +252,9 @@ private fun DragScene(drag: StepContent.Drag, droppedZone: Int, checked: Boolean
                     translationY = -kidJump.value * spriteH * 0.35f
                     rotationZ = wiggle.value
                     transformOrigin = TransformOrigin(0.5f, 1f)
-                    scaleX = if (dragging) 1.12f else 1f
-                    scaleY = if (dragging) 1.12f else 1f
+                    scaleX = (if (dragging) 1.12f else 1f) * dropScale.value
+                    scaleY = (if (dragging) 1.12f else 1f) * dropScale.value
+                    alpha = dropScale.value.coerceIn(0f, 1f)
                 }
                 .pointerInput(checked, wPx, hPx) {
                     if (checked) return@pointerInput
@@ -245,7 +278,13 @@ private fun DragScene(drag: StepContent.Drag, droppedZone: Int, checked: Boolean
                         },
                     )
                 },
-        ) { drawKid(scared = honk.value > 0.1f || redFlash.value > 0.1f) }
+        ) {
+            when (drag.item.id) {
+                "trash" -> drawTrash()
+                "book" -> drawBook()
+                else -> drawKid(scared = honk.value > 0.1f || redFlash.value > 0.1f)
+            }
+        }
 
         // Lapisan efek di atas tokoh.
         Canvas(Modifier.matchParentSize()) {
@@ -266,7 +305,7 @@ private fun DragScene(drag: StepContent.Drag, droppedZone: Int, checked: Boolean
         }
         if (safeBadge) {
             Text(
-                "Aman! 👍", fontSize = 18.sp, fontWeight = FontWeight.Black, color = Color.White,
+                if (classroom) "Tertib! 👍" else "Aman! 👍", fontSize = 18.sp, fontWeight = FontWeight.Black, color = Color.White,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).background(CorrectGreen, MaterialTheme.shapes.small).padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
@@ -398,6 +437,117 @@ internal fun DrawScope.drawConfetti(origin: Offset, t: Float) {
         val p = Offset(origin.x + (cos(a) * d).toFloat(), origin.y + (sin(a) * d).toFloat() + size.height * 0.1f * t * t)
         drawCircle(ConfettiColors[i % ConfettiColors.size].copy(alpha = 1f - t * 0.8f), size.width * (0.012f + 0.006f * (i % 3)), p)
     }
+}
+
+// ---------- Adegan kelas (CLASSROOM) ----------
+
+private val Wall = Color(0xFFFFF4DE)
+private val Floor = Color(0xFFE2B887)
+private val FloorLine = Color(0xFFC99A66)
+private val Wood = Color(0xFFA9714B)
+private val WoodDark = Color(0xFF7E5034)
+private val BinGreen = Color(0xFF2E9E5B)
+
+/** Kelas: rak buku di kiri, jendela di atas tengah, meja di tengah, tempat sampah di kanan. [binOpen] 0..1 membuka tutupnya. */
+private fun DrawScope.drawClassroom(binOpen: Float, sparkle: Float) {
+    val w = size.width
+    val h = size.height
+    drawRect(Wall, size = Size(w, h * 0.62f))
+    drawRect(Floor, topLeft = Offset(0f, h * 0.62f), size = Size(w, h * 0.38f))
+    for (i in 1..4) drawLine(FloorLine, Offset(0f, h * (0.62f + i * 0.09f)), Offset(w, h * (0.62f + i * 0.09f)), strokeWidth = 2f)
+    drawRect(Color(0xFFE9D9B8), topLeft = Offset(0f, h * 0.6f), size = Size(w, h * 0.025f))
+    // Jendela dengan langit dan awan.
+    drawRoundRect(Color.White, Offset(w * 0.37f, h * 0.06f), Size(w * 0.26f, h * 0.34f), CornerRadius(10f))
+    drawRect(Color(0xFFBFE3FF), Offset(w * 0.385f, h * 0.08f), Size(w * 0.23f, h * 0.3f))
+    drawCircle(Color.White, h * 0.04f, Offset(w * 0.45f, h * 0.18f))
+    drawCircle(Color.White, h * 0.05f, Offset(w * 0.49f, h * 0.17f))
+    drawRect(Color.White, Offset(w * 0.495f, h * 0.08f), Size(w * 0.01f, h * 0.3f))
+    drawRect(Color.White, Offset(w * 0.385f, h * 0.225f), Size(w * 0.23f, h * 0.01f))
+    // Jam dinding.
+    drawCircle(Color.White, h * 0.05f, Offset(w * 0.78f, h * 0.14f))
+    drawCircle(Navy, h * 0.05f, Offset(w * 0.78f, h * 0.14f), style = Stroke(3f))
+    drawLine(Navy, Offset(w * 0.78f, h * 0.14f), Offset(w * 0.78f, h * 0.105f), strokeWidth = 3f)
+    drawLine(Navy, Offset(w * 0.78f, h * 0.14f), Offset(w * 0.8f, h * 0.15f), strokeWidth = 3f)
+    // Rak buku.
+    drawRect(WoodDark, Offset(w * 0.03f, h * 0.2f), Size(w * 0.23f, h * 0.56f))
+    drawRect(Wood, Offset(w * 0.045f, h * 0.22f), Size(w * 0.2f, h * 0.52f))
+    val bookColors = listOf(Color(0xFFD93A3A), Color(0xFF1F4FA3), Color(0xFFFAB826), Color(0xFF2E9E5B), Color(0xFF7B4FB8))
+    for (shelf in 0 until 3) {
+        val y = h * (0.22f + shelf * 0.175f)
+        drawRect(WoodDark, Offset(w * 0.045f, y + h * 0.15f), Size(w * 0.2f, h * 0.02f))
+        // Rak tengah punya satu celah kosong untuk buku yang dikembalikan.
+        for (b in 0 until 6) {
+            if (shelf == 1 && b == 3) continue
+            drawRect(bookColors[(b + shelf) % bookColors.size], Offset(w * (0.055f + b * 0.031f), y + h * (0.04f + (b % 2) * 0.015f)), Size(w * 0.025f, h * (0.11f - (b % 2) * 0.015f)))
+        }
+    }
+    // Meja dan kursi.
+    drawRoundRect(Wood, Offset(w * 0.34f, h * 0.55f), Size(w * 0.32f, h * 0.05f), CornerRadius(6f))
+    drawRect(WoodDark, Offset(w * 0.36f, h * 0.6f), Size(w * 0.02f, h * 0.22f))
+    drawRect(WoodDark, Offset(w * 0.62f, h * 0.6f), Size(w * 0.02f, h * 0.22f))
+    drawRect(Color(0xFF8C5E3C), Offset(w * 0.38f, h * 0.6f), Size(w * 0.24f, h * 0.05f))
+    drawRoundRect(Color(0xFF1F4FA3), Offset(w * 0.4f, h * 0.505f), Size(w * 0.07f, h * 0.045f), CornerRadius(4f))
+    // Tempat sampah.
+    val binLeft = w * 0.79f
+    val binTop = h * 0.62f
+    drawRoundRect(BinGreen, Offset(binLeft, binTop), Size(w * 0.14f, h * 0.26f), CornerRadius(10f))
+    for (i in 1..3) drawLine(Color(0xFF237A46), Offset(binLeft + w * 0.035f * i, binTop + h * 0.04f), Offset(binLeft + w * 0.035f * i, binTop + h * 0.22f), strokeWidth = 3f)
+    rotateLid(binOpen, Offset(binLeft, binTop)) {
+        drawRoundRect(Color(0xFF237A46), Offset(binLeft - w * 0.01f, binTop - h * 0.035f), Size(w * 0.16f, h * 0.04f), CornerRadius(8f))
+    }
+    drawText("♻", Offset(binLeft + w * 0.07f, binTop + h * 0.15f), h * 0.07f)
+    if (sparkle > 0f) {
+        val n = 6
+        for (i in 0 until n) {
+            val a = 2 * PI * i / n
+            val r = w * 0.09f * sparkle
+            val c = Offset(binLeft + w * 0.07f + (cos(a) * r).toFloat(), binTop - h * 0.02f + (sin(a) * r * 0.7f).toFloat())
+            drawCircle(Yellow.copy(alpha = 1f - sparkle), w * 0.012f, c)
+        }
+    }
+}
+
+private inline fun DrawScope.rotateLid(open: Float, pivot: Offset, block: DrawScope.() -> Unit) {
+    withTransform({ rotate(-55f * open, pivot) }, block)
+}
+
+/** Simbol kecil tanpa font khusus: hanya lingkaran panah sederhana. */
+private fun DrawScope.drawText(@Suppress("UNUSED_PARAMETER") symbol: String, center: Offset, size: Float) {
+    drawCircle(Color.White.copy(alpha = 0.9f), size * 0.5f, center, style = Stroke(size * 0.12f))
+    drawLine(Color.White.copy(alpha = 0.9f), Offset(center.x + size * 0.5f, center.y), Offset(center.x + size * 0.3f, center.y - size * 0.2f), strokeWidth = size * 0.12f, cap = StrokeCap.Round)
+}
+
+/** Bungkus jajan yang diremas. */
+private fun DrawScope.drawTrash() {
+    val w = size.width
+    val h = size.height
+    val c = Offset(w * 0.5f, h * 0.78f)
+    drawOval(Color.Black.copy(alpha = 0.15f), Offset(w * 0.15f, h * 0.9f), Size(w * 0.7f, h * 0.08f))
+    val path = Path().apply {
+        moveTo(c.x - w * 0.38f, c.y)
+        lineTo(c.x - w * 0.2f, c.y - h * 0.16f)
+        lineTo(c.x + w * 0.05f, c.y - h * 0.2f)
+        lineTo(c.x + w * 0.36f, c.y - h * 0.1f)
+        lineTo(c.x + w * 0.3f, c.y + h * 0.12f)
+        lineTo(c.x - w * 0.05f, c.y + h * 0.15f)
+        lineTo(c.x - w * 0.32f, c.y + h * 0.1f)
+        close()
+    }
+    drawPath(path, Color(0xFFF0629B))
+    drawPath(path, Color(0xFFB8336E), style = Stroke(3f))
+    drawLine(Color.White, Offset(c.x - w * 0.15f, c.y - h * 0.05f), Offset(c.x + w * 0.15f, c.y + h * 0.02f), strokeWidth = 4f, cap = StrokeCap.Round)
+    drawLine(Color(0xFFFAB826), Offset(c.x - w * 0.1f, c.y + h * 0.06f), Offset(c.x + w * 0.2f, c.y - h * 0.08f), strokeWidth = 5f, cap = StrokeCap.Round)
+}
+
+/** Buku perpustakaan kelas. */
+private fun DrawScope.drawBook() {
+    val w = size.width
+    val h = size.height
+    drawOval(Color.Black.copy(alpha = 0.15f), Offset(w * 0.1f, h * 0.92f), Size(w * 0.8f, h * 0.07f))
+    drawRoundRect(Color(0xFF1F4FA3), Offset(w * 0.12f, h * 0.48f), Size(w * 0.76f, h * 0.44f), CornerRadius(8f))
+    drawRect(Color.White, Offset(w * 0.18f, h * 0.84f), Size(w * 0.66f, h * 0.06f))
+    drawRect(Color(0xFF163B7D), Offset(w * 0.12f, h * 0.48f), Size(w * 0.1f, h * 0.44f))
+    drawRoundRect(Color(0xFFFAB826), Offset(w * 0.32f, h * 0.58f), Size(w * 0.44f, h * 0.1f), CornerRadius(4f))
 }
 
 // ---------- Contoh & preview ----------

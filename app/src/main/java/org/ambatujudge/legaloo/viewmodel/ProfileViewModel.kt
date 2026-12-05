@@ -53,6 +53,7 @@ class ProfileViewModel : ViewModel() {
     fun refresh() {
         if (_state.value.isLoading) return
         _state.update { it.copy(isLoading = true, loadError = null) }
+        viewModelScope.launch { try { org.ambatujudge.legaloo.data.CoinWallet.refresh() } catch (_: ApiException) { } }
         viewModelScope.launch {
             try {
                 coroutineScope {

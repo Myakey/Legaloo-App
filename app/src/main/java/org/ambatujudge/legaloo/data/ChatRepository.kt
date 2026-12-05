@@ -67,11 +67,12 @@ class Utf8ChunkDecoder {
 }
 
 /**
- * Tanya Legaloo. Free for everyone, no login needed by the backend, rate-limited by the server.
+ * Tanya Legaloo. Needs a login (the Bearer token, any account, no jenjang needed); rate-limited by the server.
  * The conversation lives here so it survives switching tabs; it is cleared on logout.
  */
 object ChatRepository {
     private const val NETWORK_ERROR = "Tidak dapat terhubung ke server. Periksa koneksi internetmu."
+    private const val SESSION_ENDED = "Sesi berakhir, silakan masuk lagi"
     const val MAX_QUERY = 2000
 
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
@@ -105,11 +106,23 @@ object ChatRepository {
      */
     fun ask(query: String): Flow<String> = flow {
         val body = ApiClient.json.encodeToString(ChatRequest.serializer(), ChatRequest(query.take(MAX_QUERY)))
-        val request = Request.Builder().url(ApiClient.BASE_URL + "/chat").post(body.toRequestBody(jsonMedia)).build()
+        val token = SessionStore.token
+        if (token == null) {
+            SessionStore.expire()
+            throw ChatException(SESSION_ENDED)
+        }
+        val request = Request.Builder().url(ApiClient.BASE_URL + "/chat")
+            .header("Authorization", "Bearer $token")
+            .post(body.toRequestBody(jsonMedia)).build()
         val call = http.newCall(request)
         currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
         try {
             call.execute().use { response ->
+                // Checked before reading the stream: a 401 is a JSON error, not an answer. It ends the session.
+                if (response.code == 401) {
+                    SessionStore.expire()
+                    throw ChatException(SESSION_ENDED)
+                }
                 if (!response.isSuccessful) throw ChatException(errorMessage(response.code))
                 val source = response.body?.source() ?: throw ChatException(errorMessage(response.code))
                 val decoder = Utf8ChunkDecoder()

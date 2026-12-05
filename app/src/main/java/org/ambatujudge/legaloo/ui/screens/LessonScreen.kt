@@ -2,6 +2,23 @@ package org.ambatujudge.legaloo.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.TransformOrigin
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -110,12 +127,28 @@ fun LessonScreen(viewModel: LessonViewModel, onClose: () -> Unit, onFinish: () -
         }
 
         Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-            // Keyed by attempt so COBA LAGI restarts a game from scratch.
-            key(state.step, state.currentAttempt) {
-                StepView(
-                    step = step, selected = state.selected, checked = state.isChecked,
-                    onSelect = viewModel::select, onInteractiveAnswer = viewModel::submitInteractive, onHint = viewModel::hintShown,
-                )
+            // Steps slide in from the side they come from (LANJUT from the right, KEMBALI from the left).
+            AnimatedContent(
+                targetState = state.step,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    (slideInHorizontally(tween(260)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(260))) togetherWith
+                        (slideOutHorizontally(tween(200)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(160)))
+                },
+                label = "step",
+            ) { shownStep ->
+                Column {
+                    val shown = lesson.steps[shownStep]
+                    // Keyed by attempt so COBA LAGI restarts a game from scratch.
+                    key(shownStep, state.currentAttempt) {
+                        StepView(
+                            step = shown,
+                            selected = if (shownStep == state.step) state.selected else state.answers[shownStep] ?: -1,
+                            checked = if (shownStep == state.step) state.isChecked else shownStep in state.checked,
+                            onSelect = viewModel::select, onInteractiveAnswer = viewModel::submitInteractive, onHint = viewModel::hintShown,
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(16.dp))
             Mascot(
@@ -318,16 +351,7 @@ private fun StepQuiz(quiz: StepContent.Quiz, selected: Int, checked: Boolean, on
             isSelected -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.outline
         }
-        Box(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
-                .clip(MaterialTheme.shapes.large)
-                .background(if (isSelected || (checked && option.correct)) borderColor.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface)
-                .border(2.dp, borderColor, MaterialTheme.shapes.large)
-                .clickable(enabled = !checked) { onSelect(index) }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-        ) {
-            Text(option.text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp), color = MaterialTheme.colorScheme.onSurface)
-        }
+        QuizOptionRow(option.text, index, isSelected, checked, option.correct, borderColor, onSelect)
     }
     if (checked) {
         Spacer(Modifier.height(4.dp))
@@ -369,12 +393,19 @@ internal fun ContentCard(content: @Composable () -> Unit) {
 
 @Composable
 private fun Mascot(message: String) {
+    // Pak Singa hops and the bubble pops each time he says something new.
+    val hop = remember { Animatable(0f) }
+    val bubble = remember { Animatable(1f) }
+    LaunchedEffect(message) {
+        launch { hop.animateTo(-14f, tween(120)); hop.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 500f)) }
+        bubble.snapTo(0.85f); bubble.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 500f))
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.size(88.dp).background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f), CircleShape), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(88.dp).graphicsLayer { translationY = hop.value.dp.toPx() }.background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f), CircleShape), contentAlignment = Alignment.Center) {
             Text("🦁", fontSize = 48.sp)
         }
         Spacer(Modifier.size(12.dp))
-        Column(modifier = Modifier.clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.graphicsLayer { scaleX = bubble.value; scaleY = bubble.value; transformOrigin = TransformOrigin(0f, 0.5f) }.clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text("Pak Singa", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Start)
         }
@@ -450,6 +481,10 @@ private fun LessonResultView(result: org.ambatujudge.legaloo.viewmodel.LessonRes
                 },
                 style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center,
             )
+            result.coins?.let { coins ->
+                Spacer(Modifier.height(10.dp))
+                CoinEarnedLine(coins)
+            }
             if (result.bestStars > result.stars) {
                 Spacer(Modifier.height(6.dp))
                 Text("Rekor terbaikmu tetap ${result.bestStars} bintang.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -473,5 +508,58 @@ private fun LessonResultView(result: org.ambatujudge.legaloo.viewmodel.LessonRes
             modifier = Modifier.fillMaxWidth(),
             onClick = onContinue,
         )
+    }
+}
+
+/**
+ * One quiz answer. Pops when picked; after PERIKSA the right answer pulses and a wrong pick shakes.
+ */
+@Composable
+private fun QuizOptionRow(text: String, index: Int, isSelected: Boolean, checked: Boolean, isRight: Boolean, borderColor: Color, onSelect: (Int) -> Unit) {
+    val scale = remember { Animatable(1f) }
+    val shake = remember { Animatable(0f) }
+    // Picked: a quick pop.
+    LaunchedEffect(isSelected) {
+        if (isSelected && !checked) { scale.snapTo(0.95f); scale.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = 600f)) }
+    }
+    // Checked: the right answer pulses, a wrong pick shakes.
+    LaunchedEffect(checked) {
+        if (!checked) return@LaunchedEffect
+        when {
+            isRight -> { scale.animateTo(1.05f, tween(140)); scale.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 400f)) }
+            isSelected -> { repeat(3) { shake.animateTo(12f, tween(45)); shake.animateTo(-12f, tween(45)) }; shake.animateTo(0f, tween(45)) }
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+            .graphicsLayer { scaleX = scale.value; scaleY = scale.value; translationX = shake.value.dp.toPx() }
+            .clip(MaterialTheme.shapes.large)
+            .background(if (isSelected || (checked && isRight)) borderColor.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface)
+            .border(2.dp, borderColor, MaterialTheme.shapes.large)
+            .clickable(enabled = !checked) { onSelect(index) }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp), color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+        AnimatedVisibility(visible = checked && (isRight || isSelected), enter = scaleIn(spring(dampingRatio = 0.4f, stiffness = 500f)) + fadeIn()) {
+            Icon(
+                if (isRight) Icons.Filled.CheckCircle else Icons.Filled.Cancel,
+                contentDescription = if (isRight) "Jawaban benar" else "Jawaban salah",
+                tint = borderColor, modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+/** Under the result stars: "+30 koin" (with the streak bonus), fading in after the coins fly to the wallet. */
+@Composable
+private fun CoinEarnedLine(reward: org.ambatujudge.legaloo.data.CoinReward) {
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(reward) { kotlinx.coroutines.delay(3800); alpha.animateTo(1f, tween(400)) } // after the flying coins and their label
+    Row(Modifier.graphicsLayer { this.alpha = alpha.value }, verticalAlignment = Alignment.CenterVertically) {
+        org.ambatujudge.legaloo.ui.components.CoinIcon(size = 22.dp)
+        Spacer(Modifier.size(6.dp))
+        val bonus = if (reward.multiplier > 1.0) " (bonus streak " + org.ambatujudge.legaloo.data.CoinRules.multiplierLabel(reward.multiplier) + ")" else ""
+        Text("+" + reward.coins + " koin masuk dompet" + bonus, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
     }
 }

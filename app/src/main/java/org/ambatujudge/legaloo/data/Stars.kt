@@ -20,7 +20,7 @@ object Stars {
      */
     fun forLevel(type: LevelType, unitKind: UnitKind?, attempts: Int, correctCount: Int, hintsUsed: Int = 0): Int = when (unitKind) {
         UnitKind.INTRO, UnitKind.ILLUSTRATED, UnitKind.ADVANCED -> 0
-        UnitKind.QUIZ -> forPractice(correctCount, hintsUsed)
+        UnitKind.QUIZ, UnitKind.PRACTICE -> forPractice(correctCount, hintsUsed)
         UnitKind.EXAM -> 0
         null -> if (type == LevelType.PRACTICE) forPractice(correctCount, hintsUsed) else forLesson(attempts, hintsUsed)
     }
@@ -50,8 +50,15 @@ object DragScenes {
     const val SAFE_CROSS = "SAFE_CROSS"
     const val CAR_HONK = "CAR_HONK"
 
-    val scenes: Set<String> = setOf(CROSSING_STREET)
-    val reactions: Set<String> = setOf(SAFE_CROSS, CAR_HONK)
+    /** A classroom with a bookshelf, a window, a desk and a bin. The item is drawn from its id: "trash", "book", else a kid. */
+    const val CLASSROOM = "CLASSROOM"
+    /** Right zone: the item drops into it (bin, shelf) with sparkles. */
+    const val DROP_IN = "DROP_IN"
+    /** Wrong zone in the classroom: the screen flashes and the item comes back. */
+    const val MESSY = "MESSY"
+
+    val scenes: Set<String> = setOf(CROSSING_STREET, CLASSROOM)
+    val reactions: Set<String> = setOf(SAFE_CROSS, CAR_HONK, DROP_IN, MESSY)
 
     /** Known scene, at least two zones, exactly one correct, and every reaction known (or none). */
     fun canDraw(drag: StepContent.Drag): Boolean =

@@ -19,10 +19,13 @@ enum class EducationLevel(val label: String) {
  */
 @Serializable
 enum class UnitKind {
-    INTRO, ILLUSTRATED, QUIZ, ADVANCED, EXAM;
+    INTRO, ILLUSTRATED, QUIZ, ADVANCED, EXAM,
 
-    /** Only the quiz and the exam give stars. */
-    val givesStars: Boolean get() = this == QUIZ || this == EXAM
+    /** Drag-and-drop practice (games only), stars by the PRACTICE rule. Added before the exam of SD bab 1. */
+    PRACTICE;
+
+    /** Only the quiz, the practice level and the exam give stars. */
+    val givesStars: Boolean get() = this == QUIZ || this == PRACTICE || this == EXAM
 }
 
 @Serializable
@@ -133,7 +136,16 @@ data class UserProgress(
 )
 
 /** [stars] is this play's result (result screen); [bestStars] is the kept best (level map). */
-@Serializable data class CompleteResponse(val course: Course, val progress: UserProgress, val stars: Int = 0, val bestStars: Int = 0)
+@Serializable data class CompleteResponse(
+    val course: Course,
+    val progress: UserProgress,
+    val stars: Int = 0,
+    val bestStars: Int = 0,
+    // Coins paid for this result (server-computed); null from a server without coins.
+    val coinsEarned: Int? = null,
+    val coinMultiplier: Double? = null,
+    val coinsBalance: Int? = null,
+)
 
 // ---- Lesson ----
 
@@ -259,6 +271,9 @@ sealed interface StepContent {
     val review: List<ExamReviewItem> = emptyList(),
     val course: Course,
     val progress: UserProgress,
+    val coinsEarned: Int? = null,
+    val coinMultiplier: Double? = null,
+    val coinsBalance: Int? = null,
 )
 
 @Serializable data class ExamReviewItem(
@@ -315,6 +330,9 @@ sealed interface StepContent {
     val note: String? = null,
     val tokensLeft: Int = 0,
     val tokensMax: Int = 0,
+    val coinsEarned: Int? = null,
+    val coinMultiplier: Double? = null,
+    val coinsBalance: Int? = null,
 )
 
 @Serializable data class KeyPointResult(val text: String, val covered: Boolean)
