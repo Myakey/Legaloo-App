@@ -91,6 +91,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
 import org.ambatujudge.legaloo.data.SessionStore
+import org.ambatujudge.legaloo.data.ThemeMode
+import org.ambatujudge.legaloo.data.ThemeStore
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import org.ambatujudge.legaloo.data.AuthRepository
 import org.ambatujudge.legaloo.data.LegalooRepository
 import androidx.compose.runtime.produceState
@@ -111,6 +119,7 @@ fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, modifier: M
     val educationLevel = remember { SessionStore.educationLevel }
     val photo = remember(state.photo) { state.photo?.asImageBitmap() }
     val wallet by CoinWallet.state.collectAsState()
+    val themeMode by ThemeStore.mode.collectAsState()
     var storeOpen by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     var loggingOut by remember { mutableStateOf(false) }
@@ -169,6 +178,8 @@ fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, modifier: M
             }
         },
         onRemovePhoto = viewModel::removePhoto,
+        themeMode = themeMode,
+        onThemeChange = ThemeStore::setMode,
         educationLevel = educationLevel,
         pendingResults = pending,
         loggingOut = loggingOut,
@@ -229,6 +240,9 @@ fun ProfileContent(
     onSaveBio: (String) -> Unit = {},
     onEquipBorder: (String?) -> Unit = {},
     onOpenStore: () -> Unit = {},
+    /** The app's color theme, chosen in the TAMPILAN card. */
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    onThemeChange: (ThemeMode) -> Unit = {},
 ) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     var choosingBorder by rememberSaveable { mutableStateOf(false) }
@@ -290,6 +304,8 @@ fun ProfileContent(
                     Text("$dailyGoalMinutes menit per hari", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            ThemeCard(selected = themeMode, onSelect = onThemeChange)
             Spacer(Modifier.height(20.dp))
             LegalooButton(
                 text = "KELUAR",
@@ -470,6 +486,49 @@ private fun EducationLevelCard(level: EducationLevel) {
         }
         Spacer(Modifier.height(8.dp))
         Text("Dipilih saat pendaftaran dan tidak dapat diubah.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** TAMPILAN: pick the light or dark theme, or follow the phone's setting. */
+@Composable
+private fun ThemeCard(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    LegalooCard {
+        Text("TAMPILAN", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = colors.primary)
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThemeMode.entries.forEach { mode ->
+                val isSelected = mode == selected
+                val shape = MaterialTheme.shapes.medium
+                Column(
+                    Modifier.weight(1f)
+                        .clip(shape)
+                        .background(if (isSelected) colors.primaryContainer else colors.surface)
+                        .border(2.dp, if (isSelected) colors.primary else colors.outline, shape)
+                        .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(mode) })
+                        .padding(vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        when (mode) {
+                            ThemeMode.SYSTEM -> Icons.Outlined.PhoneAndroid
+                            ThemeMode.LIGHT -> Icons.Outlined.LightMode
+                            ThemeMode.DARK -> Icons.Outlined.DarkMode
+                        },
+                        contentDescription = null,
+                        tint = if (isSelected) colors.primary else colors.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(mode.label, style = MaterialTheme.typography.labelLarge, color = if (isSelected) colors.primary else colors.onSurface)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (selected == ThemeMode.SYSTEM) "Mengikuti pengaturan HP." else "Tema ${selected.label.lowercase()} dipakai di seluruh aplikasi.",
+            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+        )
     }
 }
 
