@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.ambatujudge.legaloo.data.AuthRepository
 import org.ambatujudge.legaloo.data.AvatarStore
+import org.ambatujudge.legaloo.data.CoinWallet
 import org.ambatujudge.legaloo.data.Course
 import org.ambatujudge.legaloo.data.LegalooRepository
 import org.ambatujudge.legaloo.data.UserProgress
@@ -36,6 +37,9 @@ data class DeleteAccountUiState(
 }
 
 const val DELETE_NEEDS_CONNECTION = "Butuh koneksi internet untuk menghapus akun"
+
+/** Snackbar after a bio/border change made offline. */
+const val PROFILE_SAVED_OFFLINE = "Tersimpan di HP. Dikirim otomatis saat online."
 
 /**
  * Where a failed `DELETE /me` is shown. Offline gets its own message (deleting is never queued); field "password"
@@ -89,7 +93,11 @@ class ProfileViewModel : ViewModel() {
     fun refresh() {
         if (_state.value.isLoading) return
         _state.update { it.copy(isLoading = true, loadError = null) }
-        viewModelScope.launch { try { org.ambatujudge.legaloo.data.CoinWallet.refresh() } catch (_: ApiException) { } }
+        viewModelScope.launch {
+            // Queued bio/border changes go first, so the wallet below already has them.
+            try { LegalooRepository.syncPending() } catch (_: ApiException) { }
+            try { CoinWallet.refresh() } catch (_: ApiException) { }
+        }
         viewModelScope.launch {
             try {
                 coroutineScope {
@@ -123,6 +131,22 @@ class ProfileViewModel : ViewModel() {
     }
 
     fun onMessageShown() = _state.update { it.copy(message = null) }
+
+    /** Saves the bio; offline it is shown at once and sent later. A refusal (e.g. too long) shows in the snackbar. */
+    fun saveBio(bio: String) = editProfile { CoinWallet.updateBio(bio) }
+
+    /** Puts on an owned border (null takes it off); works offline like [saveBio]. */
+    fun equipBorder(borderId: String?) = editProfile { CoinWallet.equip(borderId) }
+
+    private fun editProfile(change: suspend () -> Boolean) {
+        viewModelScope.launch {
+            try {
+                if (change()) _state.update { it.copy(message = PROFILE_SAVED_OFFLINE) }
+            } catch (e: ApiException) {
+                _state.update { it.copy(message = e.detail) }
+            }
+        }
+    }
 
     /** Tries to send the offline results first, then removes this account's data from the phone (see [AuthRepository.logout]). */
     fun logout() {

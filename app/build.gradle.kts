@@ -37,6 +37,11 @@ android {
     }
 }
 
+// Room writes each database version's schema to app/schemas/ (commit it). Every schema change needs a Migration.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

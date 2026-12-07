@@ -1,5 +1,6 @@
 package org.ambatujudge.legaloo.ui.screens
 
+import org.ambatujudge.legaloo.ui.components.RejectedNotice
 import org.ambatujudge.legaloo.ui.components.SyncStatusChip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,6 +66,7 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
     val courses by viewModel.courses.collectAsState()
     val error by viewModel.error.collectAsState()
     val syncStatus by viewModel.syncStatus.collectAsState()
+    val rejected by viewModel.rejected.collectAsState()
     LaunchedEffect(Unit) { viewModel.refresh() }
     val progress = loaded ?: return LoadStatus(error = error, onRetry = viewModel::refresh, modifier = modifier.background(MaterialTheme.colorScheme.background))
     val currentCourse = courses.firstOrNull { it.id == progress.currentCourseId }
@@ -92,6 +94,10 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
         }
         Spacer(Modifier.height(6.dp))
         SyncStatusChip(syncStatus)
+        if (rejected.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            RejectedNotice(rejected, onDismiss = { viewModel.dismissRejected() })
+        }
         Spacer(Modifier.height(14.dp))
         LegalooCard(modifier = Modifier.enterUp(0)) {
             Text("TARGET HARI INI", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)

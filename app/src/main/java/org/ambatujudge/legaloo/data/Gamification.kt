@@ -182,7 +182,11 @@ object CoinWallet {
         prefs?.edit()?.putString(key(), ApiClient.json.encodeToString(WalletState.serializer(), new))?.apply()
     }
 
-    private fun apply(dto: WalletDto) = save(dto.toState())
+    /** The server's wallet, with bio/border changes still waiting in the offline queue laid over it. */
+    private suspend fun apply(dto: WalletDto) = save(dto.toState().withEdits(LegalooRepository.pendingProfileEdits()))
+
+    /** A wallet answer received while sending the offline queue. */
+    suspend fun onServerWallet(dto: WalletDto) = apply(dto)
 
     /**
      * `GET /me/wallet`. The first time, a bio kept on the phone is moved to the server when its bio is still empty.
@@ -195,7 +199,7 @@ object CoinWallet {
             wallet = try {
                 ApiClient.post<BioImportRequest, WalletDto>(GamificationApi.WALLET_IMPORT, BioImportRequest(bio))
             } catch (e: ApiException) {
-                if (e.status == 0) throw e // offline: try again next time
+                if (e.isOffline) throw e // offline: try again next time
                 wallet // refused: keep the server's (empty) bio
             }
         }
@@ -225,15 +229,40 @@ object CoinWallet {
         PurchaseResult.Failed(e.detail, positive = e.status == 409 && e.field == "owned")
     }
 
-    /** Puts on an owned border, or takes it off with null. Throws [ApiException]. */
-    suspend fun equip(borderId: String?) {
+    /**
+     * Puts on an owned border, or takes it off with null. Offline it is shown at once and queued (see [editProfile]).
+     * Returns true when it was only saved on the phone. Throws [ApiException] when the server refuses it.
+     */
+    suspend fun equip(borderId: String?): Boolean {
         val request = if (borderId == null) ProfileUpdateRequest(clearBorder = true) else ProfileUpdateRequest(equippedBorder = borderId)
-        apply(ApiClient.patch<ProfileUpdateRequest, WalletDto>(GamificationApi.PROFILE, request))
+        return editProfile(PROFILE_FIELD_BORDER, request) { it.copy(equippedBorder = borderId) }
     }
 
-    /** Throws [ApiException] (422 over [BIO_MAX] characters). */
-    suspend fun updateBio(bio: String) {
-        apply(ApiClient.patch<ProfileUpdateRequest, WalletDto>(GamificationApi.PROFILE, ProfileUpdateRequest(bio = bio.trim().take(BIO_MAX))))
+    /** Same as [equip] for the bio. Throws [ApiException] (422 over [BIO_MAX] characters). */
+    suspend fun updateBio(bio: String): Boolean {
+        val text = bio.trim().take(BIO_MAX)
+        return editProfile(PROFILE_FIELD_BIO, ProfileUpdateRequest(bio = text)) { it.copy(bio = text) }
+    }
+
+    /**
+     * Online: `PATCH /me/profile`, and an older queued change of the same field is dropped (the newest write wins).
+     * Offline: the change waits in the Room queue (one per field, last write wins) and is shown at once with [local];
+     * the sync sends it later. Buying a border is not queued: coins are the server's to count.
+     */
+    private suspend fun editProfile(field: String, request: ProfileUpdateRequest, local: (WalletState) -> WalletState): Boolean {
+        if (Connectivity.online.value) {
+            try {
+                val wallet = ApiClient.patch<ProfileUpdateRequest, WalletDto>(GamificationApi.PROFILE, request)
+                LegalooRepository.dropProfileEdit(field)
+                apply(wallet)
+                return false
+            } catch (e: ApiException) {
+                if (!e.isOffline) throw e
+            }
+        }
+        if (!LegalooRepository.queueProfileEdit(field, request)) throw ApiException(ApiException.OFFLINE, ApiClient.NETWORK_ERROR)
+        save(local(_state.value))
+        return true
     }
 
     /**

@@ -14,14 +14,28 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** Error thrown for any failed request. [detail] is already in Indonesian and ready to show. */
-class ApiException(val status: Int, val detail: String, val field: String? = null) : Exception(detail)
+class ApiException(val status: Int, val detail: String, val field: String? = null) : Exception(detail) {
+    /** No answer at all (no connection or a timeout): the only failure that may be retried later or queued. */
+    val isOffline: Boolean get() = status == OFFLINE
+
+    companion object {
+        /** No answer from the server: no connection or a timeout. */
+        const val OFFLINE = 0
+
+        /**
+         * The server answered, but the app can't read the answer (an app bug or an incompatible server). Kept apart
+         * from [OFFLINE] so a parsing bug shows an error instead of being queued as if the phone were offline.
+         */
+        const val UNREADABLE = -1
+    }
+}
 
 @Serializable
 private data class ApiError(val detail: String? = null, val field: String? = null)
 
 object ApiClient {
     const val BASE_URL = "https://legaloo-backend.vercel.app"
-    private const val NETWORK_ERROR = "Tidak dapat terhubung ke server. Periksa koneksi internetmu."
+    const val NETWORK_ERROR = "Tidak dapat terhubung ke server. Periksa koneksi internetmu."
 
     /**
      * [coerceInputValues]: a null for a field that has a default (e.g. `"caption": null`) or an unknown enum value
@@ -80,7 +94,7 @@ object ApiClient {
     internal inline fun <reified T> decode(text: String): T = try {
         json.decodeFromString(text)
     } catch (e: IllegalArgumentException) { // SerializationException is an IllegalArgumentException
-        throw ApiException(0, "Data dari server tidak bisa dibaca. Coba perbarui aplikasi.")
+        throw ApiException(ApiException.UNREADABLE, "Data dari server tidak bisa dibaca. Coba perbarui aplikasi.")
     }
 
     /**
@@ -106,7 +120,7 @@ object ApiClient {
         try {
             (if (slow) slowHttp else http).newCall(builder.build()).execute().use { Triple(it.code, it.body?.string().orEmpty(), it.header("ETag")) }
         } catch (e: IOException) {
-            throw ApiException(0, NETWORK_ERROR)
+            throw ApiException(ApiException.OFFLINE, NETWORK_ERROR)
         }
     }
 

@@ -32,8 +32,11 @@ import kotlinx.serialization.builtins.ListSerializer
 
 private const val KEY_COURSES = "courses"
 private const val KEY_PROGRESS = "progress"
-/** Which account the Room data belongs to (user id). */
+/** Which account the Room data belongs to (user id). Cleared on logout; the queue keeps its own owner per row. */
 private const val KEY_OWNER = "owner"
+/** Queued items the server refused for good, until the student dismisses the notice. */
+private const val KEY_REJECTED = "rejected"
+private const val MAX_REJECTED = 20
 
 /** Longest Judge reasoning the app sends (the server also limits it). */
 const val JUDGE_REASONING_MAX = 500
@@ -57,6 +60,7 @@ object LegalooRepository {
     private val dao: LocalDao? get() = LocalStore.dao
     private val json get() = ApiClient.json
     private val coursesSerializer = ListSerializer(Course.serializer())
+    private val rejectedSerializer = ListSerializer(RejectedResult.serializer())
 
     @Volatile private var bundle: ContentBundle? = null
     @Volatile private var contentChecked = false
@@ -89,14 +93,27 @@ object LegalooRepository {
             .distinctUntilChanged()
             .map { text -> text?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() } }
 
-    /** The sync queue, oldest first. */
-    private val pendingEvents: StateFlow<List<PendingEventEntity>> =
-        fromRoom(emptyList<PendingEventEntity>()) { it.observePending() }
-            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    /** The logged-in account's queue, oldest first. Empty while logged out; other accounts' rows are never shown. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun ownQueue(): Flow<List<PendingEventEntity>> =
+        fromRoom<CacheEntity?>(null) { it.observeCache(KEY_OWNER) }
+            .map { it?.json }
+            .distinctUntilChanged()
+            .flatMapLatest { owner ->
+                if (owner == null) flowOf(emptyList<PendingEventEntity>()) else fromRoom(emptyList<PendingEventEntity>()) { it.observePending(owner) }
+            }
 
-    /** How many results are waiting for `POST /sync` (for the sync status and the logout warning). */
+    private val pendingEvents: StateFlow<List<PendingEventEntity>> =
+        ownQueue().stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** How many results and profile changes are waiting to be sent (for the sync status and the logout warning). */
     val pendingCount: StateFlow<Int> = pendingEvents.map { it.size }.distinctUntilChanged()
         .stateIn(scope, SharingStarted.Eagerly, 0)
+
+    /** What the server refused for good, for the notice on Home ([dismissRejected] clears it). */
+    val rejected: StateFlow<List<RejectedResult>> = stored(KEY_REJECTED, rejectedSerializer)
+        .map { it.orEmpty() }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** The course map: the last server copy in Room with the unsynced level results laid over it. */
     val courses: StateFlow<List<Course>> =
@@ -128,7 +145,7 @@ object LegalooRepository {
         try {
             saveCourses(ApiClient.get<List<Course>>("/courses"))
         } catch (e: ApiException) {
-            if (e.status != 0 || cached(KEY_COURSES, coursesSerializer) == null) throw e
+            if (!e.isOffline || cached(KEY_COURSES, coursesSerializer) == null) throw e
         }
     }
 
@@ -139,21 +156,34 @@ object LegalooRepository {
             saveProgress(p)
             StudyLog.onProgress(p)
         } catch (e: ApiException) {
-            if (e.status != 0 || cached(KEY_PROGRESS, UserProgress.serializer()) == null) throw e
+            if (!e.isOffline || cached(KEY_PROGRESS, UserProgress.serializer()) == null) throw e
         }
     }
 
     /**
-     * The lesson from the server; offline, from the `/content` bundle. Exams are never played from the bundle
-     * (their answer key is server-only, so they need a connection anyway).
+     * A lesson, read from the `/content` bundle in Room first (online or not, so a slow connection never makes the
+     * student wait; the bundle is checked for updates once per session with its ETag). The server is asked only when
+     * the bundle doesn't have the level yet, and for exams: their answer key is server-only, so they need a connection.
      */
-    suspend fun getLesson(courseId: Int, levelId: Int): Lesson = try {
-        ApiClient.get<LessonDto>("/courses/$courseId/levels/$levelId/lesson").toLesson()
-    } catch (e: ApiException) {
-        if (e.status != 0) throw e
-        val level = loadBundle()?.level(courseId, levelId)
-        if (level == null || level.unitKind == UnitKind.EXAM) throw e
-        level.toLessonDto(courseId).toLesson()
+    suspend fun getLesson(courseId: Int, levelId: Int): Lesson {
+        val local = loadBundle()?.level(courseId, levelId)?.takeIf { it.unitKind != UnitKind.EXAM }
+        if (local != null) return local.toLessonDto(courseId).toLesson()
+        if (!Connectivity.online.value) throw offline()
+        return ApiClient.get<LessonDto>("/courses/$courseId/levels/$levelId/lesson").toLesson()
+    }
+
+    private fun offline() = ApiException(ApiException.OFFLINE, ApiClient.NETWORK_ERROR)
+
+    /** The logged-in account (user id), recorded at login. Null while logged out. */
+    private suspend fun currentOwner(): String? = dao?.cache(KEY_OWNER)?.json
+
+    /** Puts an item in the logged-in account's queue and schedules a sync. False when there is no Room or no account. */
+    private suspend fun enqueue(item: (owner: String) -> PendingEventEntity): Boolean {
+        val store = dao ?: return false
+        val owner = currentOwner() ?: return false
+        store.enqueue(item(owner))
+        onQueued?.invoke()
+        return true
     }
 
     /**
@@ -164,38 +194,65 @@ object LegalooRepository {
      */
     suspend fun completeLevel(courseId: Int, levelId: Int, request: CompleteRequest, localStars: Int = 0): CompleteResponse? {
         val body = request.copy(minutesSpent = request.minutesSpent.coerceIn(0, 60))
-        return try {
-            val result = ApiClient.post<CompleteRequest, CompleteResponse>("/courses/$courseId/levels/$levelId/complete", body)
-            applyUpdate(result.course, result.progress)
-            result
-        } catch (e: ApiException) {
-            val store = dao
-            if (e.status != 0 || store == null) throw e
-            val event = SyncEvent.levelComplete(courseId, levelId, body, playedAtNow())
-            store.enqueue(
-                PendingEventEntity(
-                    clientId = event.clientId, type = event.type, playedAt = event.playedAt,
-                    json = json.encodeToString(SyncEvent.serializer(), event),
-                    courseId = courseId, levelId = levelId, stars = localStars, createdAt = System.currentTimeMillis(),
-                ),
-            )
-            onQueued?.invoke()
-            null
+        // Known to be offline: queue at once instead of waiting for the connection to time out.
+        if (Connectivity.online.value) {
+            try {
+                val result = ApiClient.post<CompleteRequest, CompleteResponse>("/courses/$courseId/levels/$levelId/complete", body)
+                applyUpdate(result.course, result.progress)
+                return result
+            } catch (e: ApiException) {
+                if (!e.isOffline) throw e
+            }
         }
+        val event = SyncEvent.levelComplete(courseId, levelId, body, playedAtNow())
+        val queued = enqueue { owner ->
+            PendingEventEntity(
+                clientId = event.clientId, type = event.type, playedAt = event.playedAt,
+                json = json.encodeToString(SyncEvent.serializer(), event),
+                courseId = courseId, levelId = levelId, stars = localStars, createdAt = System.currentTimeMillis(),
+                ownerId = owner,
+            )
+        }
+        if (!queued) throw offline()
+        return null
     }
 
     /** A Judge verdict played offline: queued for `/sync` (verdict only, at most 1 star). */
     suspend fun queueJudgeVerdict(caseId: Int, verdict: Int, clientId: String = java.util.UUID.randomUUID().toString()): Boolean {
-        val store = dao ?: return false
         val event = SyncEvent.judgeVerdict(clientId, caseId, verdict, playedAtNow())
-        store.enqueue(
+        return enqueue { owner ->
             PendingEventEntity(
                 clientId = clientId, type = event.type, playedAt = event.playedAt,
                 json = json.encodeToString(SyncEvent.serializer(), event), createdAt = System.currentTimeMillis(),
-            ),
+                ownerId = owner,
+            )
+        }
+    }
+
+    /**
+     * A bio or border change made offline, waiting for `PATCH /me/profile`. One queue item per field
+     * ([profileEditId]), so a newer change replaces an older one: last write wins.
+     */
+    suspend fun queueProfileEdit(field: String, request: ProfileUpdateRequest): Boolean = enqueue { owner ->
+        PendingEventEntity(
+            clientId = profileEditId(field, owner), type = PROFILE_UPDATE, playedAt = playedAtNow(),
+            json = json.encodeToString(ProfileUpdateRequest.serializer(), request), createdAt = System.currentTimeMillis(),
+            ownerId = owner,
         )
-        onQueued?.invoke()
-        return true
+    }
+
+    /** The field was just saved on the server directly: an older queued change for it must not overwrite it later. */
+    suspend fun dropProfileEdit(field: String) {
+        val owner = currentOwner() ?: return
+        dao?.remove(listOf(profileEditId(field, owner)))
+    }
+
+    /** The profile changes still waiting, oldest first, so the wallet can show them over the server's copy. */
+    suspend fun pendingProfileEdits(): List<ProfileUpdateRequest> {
+        val store = dao ?: return emptyList()
+        val owner = currentOwner() ?: return emptyList()
+        return store.pending(owner).filter { it.type == PROFILE_UPDATE }
+            .mapNotNull { runCatching { json.decodeFromString(ProfileUpdateRequest.serializer(), it.json) }.getOrNull() }
     }
 
     /**
@@ -207,22 +264,28 @@ object LegalooRepository {
     suspend fun syncPending(): Int {
         val store = dao ?: return 0
         return syncLock.withLock {
+            // Only the logged-in account's queue is sent (with its token); other accounts' rows wait for their login.
+            val owner = currentOwner() ?: return@withLock 0
             _syncing.value = true
             try {
-                sendQueue(store)
+                sendProfileEdits(store, owner)
+                sendQueue(store, owner)
             } finally {
                 _syncing.value = false
             }
         }
     }
 
-    private suspend fun sendQueue(store: LocalDao): Int {
+    private suspend fun sendQueue(store: LocalDao, owner: String): Int {
         while (true) {
-            val batch = store.pending().take(SYNC_BATCH)
-            if (batch.isEmpty()) return 0
+            val batch = store.pending(owner).filter { it.type != PROFILE_UPDATE }.take(SYNC_BATCH)
+            if (batch.isEmpty()) return store.pendingCount(owner)
             val events = batch.mapNotNull { runCatching { json.decodeFromString(SyncEvent.serializer(), it.json) }.getOrNull() }
             val unreadable = batch.map { it.clientId } - events.map { it.clientId }.toSet()
-            if (unreadable.isNotEmpty()) store.remove(unreadable)
+            if (unreadable.isNotEmpty()) {
+                store.remove(unreadable)
+                addRejected(unreadable.map { id -> RejectedResult(id, batch.first { it.clientId == id }.type, "Data di HP ini rusak dan tidak bisa dikirim.") })
+            }
             if (events.isEmpty()) continue
             val response = ApiClient.post<SyncRequest, SyncResponse>("/sync", SyncRequest(events))
             val done = answeredIds(response.results)
@@ -230,11 +293,49 @@ object LegalooRepository {
             saveCourses(response.courses)
             saveProgress(response.progress)
             StudyLog.onProgress(response.progress)
+            // Refused for good (e.g. the level is locked): it leaves the queue, but the student is told.
+            addRejected(rejectedResults(response.results) { id -> batch.firstOrNull { it.clientId == id }?.type })
             store.remove(done)
             // The server's balance replaces the coins previewed offline (no second animation).
             CoinWallet.onServerCoins(null, null, response.coinsBalance, CoinRules.weeklyStreak(response.progress.streakCount), animate = false)
-            if (done.isEmpty()) return store.pendingCount() // nothing moved: stop instead of looping
+            if (done.isEmpty()) return store.pendingCount(owner) // nothing moved: stop instead of looping
         }
+    }
+
+    /**
+     * Sends the queued bio/border changes with `PATCH /me/profile`. No connection or a server error: throws, and they
+     * stay queued for the next try. Refused (e.g. a border not owned): dropped, the student is told, and the wallet
+     * shows the server's values again.
+     */
+    private suspend fun sendProfileEdits(store: LocalDao, owner: String) {
+        for (item in store.pending(owner).filter { it.type == PROFILE_UPDATE }) {
+            val request = runCatching { json.decodeFromString(ProfileUpdateRequest.serializer(), item.json) }.getOrNull()
+            if (request != null) {
+                try {
+                    CoinWallet.onServerWallet(ApiClient.patch<ProfileUpdateRequest, WalletDto>(GamificationApi.PROFILE, request))
+                } catch (e: ApiException) {
+                    if (e.isOffline || e.status == 401 || e.status >= 500) throw e
+                    addRejected(listOf(RejectedResult(item.clientId, PROFILE_UPDATE, e.detail)))
+                    store.removeIfUnchanged(item.clientId, item.json)
+                    try { CoinWallet.refresh() } catch (_: ApiException) { /* shown on the next refresh */ }
+                    continue
+                }
+            }
+            // A newer change made while this one was sending stays queued.
+            store.removeIfUnchanged(item.clientId, item.json)
+        }
+    }
+
+    private suspend fun addRejected(new: List<RejectedResult>) {
+        if (new.isEmpty()) return
+        val store = dao ?: return
+        val all = (cached(KEY_REJECTED, rejectedSerializer).orEmpty() + new).takeLast(MAX_REJECTED)
+        store.saveCache(CacheEntity(KEY_REJECTED, json.encodeToString(rejectedSerializer, all), System.currentTimeMillis()))
+    }
+
+    /** The student read the notice about refused results. */
+    suspend fun dismissRejected() {
+        dao?.removeCache(KEY_REJECTED)
     }
 
     /** The unsynced level results, for the offline map. */
@@ -281,16 +382,36 @@ object LegalooRepository {
     suspend fun onAccountLogin(userId: String) {
         val store = dao ?: return
         val owner = store.cache(KEY_OWNER)?.json
-        if (belongsToAnotherAccount(owner, userId)) wipe(store)
+        // Another account's cached copies go; its queue stays in Room under its own id, hidden and unsent.
+        if (belongsToAnotherAccount(owner, userId)) clearCopies(store)
         store.saveCache(CacheEntity(KEY_OWNER, userId, System.currentTimeMillis()))
+        store.adoptUnowned(userId)
+    }
+
+    /** True when an account is recorded for the Room data (logged in since owners were recorded). */
+    suspend fun hasOwner(): Boolean = currentOwner() != null
+
+    /** A session from before owners were recorded: record it now, so results played offline can be queued. */
+    suspend fun recordOwnerIfMissing(userId: String) {
+        if (dao != null && !hasOwner()) onAccountLogin(userId)
     }
 
     /**
-     * Explicit logout or account deletion: removes everything stored in Room for this account (sync queue, cached
-     * courses/progress, the `/content` bundle), awaited, and forgets what is in memory.
+     * Logout: the cached copies and the bundle go, and the account is forgotten. Its queue is NOT deleted: the rows
+     * keep their owner and are sent when this account logs in again, so logging out offline loses nothing.
      */
-    suspend fun wipeLocal() {
-        dao?.let { wipe(it) }
+    suspend fun onLogout() {
+        dao?.let { clearCopies(it) }
+        clear()
+    }
+
+    /** Account deleted: its queue is thrown away (on purpose: the account no longer exists), and every copy too. */
+    suspend fun wipeAccount() {
+        val store = dao
+        if (store != null) {
+            currentOwner()?.let { store.clearQueue(it) }
+            clearCopies(store)
+        }
         clear()
     }
 
@@ -301,8 +422,8 @@ object LegalooRepository {
         clear()
     }
 
-    private suspend fun wipe(store: LocalDao) {
-        store.clearQueue()
+    /** Cached courses/progress, the owner record, refused-result notices and the bundle. Never the queue. */
+    private suspend fun clearCopies(store: LocalDao) {
         store.clearCache()
         store.clearBundle()
         latestProgress = null
@@ -335,6 +456,7 @@ object LegalooRepository {
      * Passing can open the next chapter, so the whole course list is refreshed afterwards (best effort).
      */
     suspend fun submitExam(courseId: Int, levelId: Int, answers: List<Int?>, minutesSpent: Int, questions: List<StepContent.Quiz> = emptyList()): ExamResult {
+        if (!Connectivity.online.value) throw offline() // the answers stay on screen; no point waiting for a timeout
         val result = ApiClient.post<ExamSubmitRequest, ExamResult>(
             "/courses/$courseId/levels/$levelId/exam",
             ExamSubmitRequest(answers, minutesSpent.coerceIn(0, 60)),
@@ -351,10 +473,12 @@ object LegalooRepository {
 
     /** The Judge cases of a chapter. 404/403 until the chapter is finished. Offline, from the bundle (verdict only). */
     suspend fun getJudgeCases(courseId: Int): List<JudgeCase> {
+        // Online, the server's list (it carries this student's stars); known offline, the bundle without waiting.
         val cases = try {
+            if (!Connectivity.online.value) throw offline()
             ApiClient.get<JudgeCourse>("/courses/$courseId/judge").cases
         } catch (e: ApiException) {
-            if (e.status != 0) throw e
+            if (!e.isOffline) throw e
             loadBundle()?.judgeCases(courseId)?.takeIf { it.isNotEmpty() } ?: throw e
         }
         return cases.filter { it.options.size >= 2 && it.correctIndex >= 0 }.sortedBy { it.position }
@@ -366,6 +490,8 @@ object LegalooRepository {
      */
     suspend fun answerJudge(caseId: Int, request: JudgeAnswerRequest): JudgeAnswerResponse {
         val body = request.copy(reasoning = request.reasoning?.trim()?.take(JUDGE_REASONING_MAX))
+        // Known offline: answer at once, so a verdict-only play is queued without waiting for a timeout.
+        if (!Connectivity.online.value) throw offline()
         val result = ApiClient.postSlow<JudgeAnswerRequest, JudgeAnswerResponse>("/judge/$caseId/answer", body)
         updateProgress { it.copy(tokensLeft = result.tokensLeft, tokensMax = result.tokensMax) }
         try {
@@ -428,7 +554,8 @@ object LegalooRepository {
     /**
      * Forgets what is in memory (login, token expiry). The Room data (bundle, last copies and the sync queue) stays,
      * so the same account sees its map at once and results played offline survive logging in again;
-     * [onAccountLogin] wipes it when a different account logs in, and [wipeLocal] on logout or account deletion.
+     * [onAccountLogin] clears the copies when a different account logs in, [onLogout] on logout (the queue stays),
+     * and [wipeAccount] everything of a deleted account.
      */
     fun clear() {
         bundle = null

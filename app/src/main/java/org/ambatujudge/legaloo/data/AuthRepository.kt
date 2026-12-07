@@ -35,16 +35,17 @@ object AuthRepository {
     suspend fun refreshMe(): MeResponse {
         val me = ApiClient.get<MeResponse>("/me")
         SessionStore.updateEducationLevel(me.educationLevel)
+        LegalooRepository.recordOwnerIfMissing(me.id)
         return me
     }
 
     /**
-     * Logout: first tries to send results still waiting in the offline queue (they would be lost), then removes this
-     * account's data from the device and ends the session.
+     * Logout: first tries to send what is still in the offline queue, then removes this account's cached data and ends
+     * the session. Whatever couldn't be sent (offline) stays queued under this account and is sent when it logs in again.
      */
     suspend fun logout() {
-        try { LegalooRepository.syncPending() } catch (_: ApiException) { /* offline: those results are lost */ }
-        LegalooRepository.wipeLocal()
+        try { LegalooRepository.syncPending() } catch (_: ApiException) { /* offline: kept for the next login */ }
+        LegalooRepository.onLogout()
         SessionStore.clear()
     }
 
@@ -57,7 +58,7 @@ object AuthRepository {
      */
     suspend fun deleteAccount(password: String) {
         ApiClient.delete("/me", DeleteAccountRequest(password))
-        LegalooRepository.wipeLocal()
+        LegalooRepository.wipeAccount()
         CoinWallet.forgetAccount() // before the session: its key is the account's email
         StudyLog.clear()
         SessionStore.clear()

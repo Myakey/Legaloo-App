@@ -3,8 +3,13 @@ package org.ambatujudge.legaloo.ui.components
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,7 +30,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import org.ambatujudge.legaloo.data.RejectedResult
 import org.ambatujudge.legaloo.data.SyncStatus
+import org.ambatujudge.legaloo.data.rejectedMessage
 
 /** The chip's text, e.g. "Tersinkron" or "Offline · 2 belum terkirim". */
 fun syncStatusLabel(status: SyncStatus): String = when (status) {
@@ -65,5 +72,39 @@ fun SyncStatusChip(status: SyncStatus, modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.width(6.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, color = tint)
+    }
+}
+
+/**
+ * Things done offline that the server refused for good (e.g. a level that was still locked). They already left the
+ * queue; this says so instead of letting them disappear quietly. Shows the latest three.
+ */
+@Composable
+fun RejectedNotice(items: List<RejectedResult>, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier.fillMaxWidth()
+            .background(colors.errorContainer, MaterialTheme.shapes.large)
+            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = colors.onErrorContainer, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (items.size == 1) "1 data tidak tersimpan di server" else "${items.size} data tidak tersimpan di server",
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.onErrorContainer,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        items.takeLast(3).forEach { item ->
+            Text("• " + rejectedMessage(item), style = MaterialTheme.typography.bodyMedium, color = colors.onErrorContainer)
+        }
+        if (items.size > 3) {
+            Text("dan ${items.size - 3} lainnya", style = MaterialTheme.typography.bodyMedium, color = colors.onErrorContainer)
+        }
+        TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+            Text("Mengerti", color = colors.onErrorContainer)
+        }
     }
 }

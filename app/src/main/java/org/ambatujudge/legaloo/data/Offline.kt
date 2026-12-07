@@ -113,6 +113,51 @@ fun playedAtNow(now: OffsetDateTime = OffsetDateTime.now()): String =
 fun answeredIds(results: List<SyncResult>): List<String> =
     results.filter { it.status == "APPLIED" || it.status == "DUPLICATE" || it.status == "REJECTED" }.map { it.clientId }
 
+// ---- Profile changes made offline ----
+
+/** Queue type of a bio/border change. Not part of `/sync`: it is sent with `PATCH /me/profile`. */
+const val PROFILE_UPDATE = "PROFILE_UPDATE"
+const val PROFILE_FIELD_BIO = "bio"
+const val PROFILE_FIELD_BORDER = "border"
+
+/**
+ * Queue key of a profile change: one per field and account, so a newer change replaces the older one
+ * (last write wins), and sending it twice is harmless (PATCH sets the value, it doesn't add).
+ */
+fun profileEditId(field: String, owner: String): String = "profile:$field:$owner"
+
+/** The wallet as the server sent it, with the profile changes still waiting in the queue laid over it (in order). */
+fun WalletState.withEdits(edits: List<ProfileUpdateRequest>): WalletState = edits.fold(this) { state, edit ->
+    val bordered = when {
+        edit.clearBorder -> state.copy(equippedBorder = null)
+        edit.equippedBorder != null -> state.copy(equippedBorder = edit.equippedBorder)
+        else -> state
+    }
+    if (edit.bio != null) bordered.copy(bio = edit.bio) else bordered
+}
+
+// ---- Rejected results ----
+
+/** A queued item the server refused for good. Shown on Home until the student dismisses it. */
+@Serializable
+data class RejectedResult(val clientId: String, val type: String, val detail: String = "")
+
+/** The REJECTED answers of a `/sync`, with the type of what was sent ([typeOf] looks it up by clientId). */
+fun rejectedResults(results: List<SyncResult>, typeOf: (String) -> String?): List<RejectedResult> =
+    results.filter { it.status == "REJECTED" }
+        .map { RejectedResult(it.clientId, typeOf(it.clientId).orEmpty(), it.detail.orEmpty()) }
+
+/** The notice line, e.g. "Hasil level yang dimainkan offline ditolak server: Level masih terkunci". */
+fun rejectedMessage(result: RejectedResult): String {
+    val what = when (result.type) {
+        SyncEvent.LEVEL_COMPLETE -> "Hasil level yang dimainkan offline"
+        SyncEvent.JUDGE_VERDICT -> "Putusan Mode Hakim yang dimainkan offline"
+        PROFILE_UPDATE -> "Perubahan profil yang dibuat offline"
+        else -> "Data yang dibuat offline"
+    }
+    return if (result.detail.isBlank()) "$what ditolak server." else "$what ditolak server: ${result.detail}"
+}
+
 /**
  * Whether the data stored on the device belongs to a different account than the one logging in ([owner] null =
  * unknown, e.g. stored before owners were recorded: kept). Same account = kept, so its offline queue survives re-login.

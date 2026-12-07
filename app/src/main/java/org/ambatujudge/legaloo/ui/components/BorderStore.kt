@@ -132,8 +132,10 @@ fun BorderStoreDialog(onDismiss: () -> Unit, avatar: @Composable () -> Unit = { 
                                         busy = true
                                         val takeOff = wallet.equippedBorder == border.id
                                         message = try {
-                                            CoinWallet.equip(if (takeOff) null else border.id)
-                                            (if (takeOff) "Bingkai dilepas." else "Bingkai \"${border.name}\" dipasang!") to true
+                                            // Offline it is saved on the phone and sent once online.
+                                            val queued = CoinWallet.equip(if (takeOff) null else border.id)
+                                            val done = if (takeOff) "Bingkai dilepas." else "Bingkai \"${border.name}\" dipasang!"
+                                            (if (queued) "$done Dikirim otomatis saat online." else done) to true
                                         } catch (e: ApiException) {
                                             e.detail to false
                                         }

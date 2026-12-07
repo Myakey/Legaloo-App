@@ -132,7 +132,6 @@ fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, onAccountDe
     val themeMode by ThemeStore.mode.collectAsState()
     var storeOpen by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
 
     // TakePicture needs no CAMERA permission as long as the manifest doesn't declare it.
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture(), viewModel::onCameraResult)
@@ -169,8 +168,8 @@ fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, onAccountDe
         border = CoinWallet.border(wallet.equippedBorder),
         // Owned borders stay wearable even after they leave the shop.
         ownedBorders = wallet.ownedBorders.mapNotNull(CoinWallet::border),
-        onSaveBio = { bio -> scope.launch { saveOnServer(snackbarHostState) { CoinWallet.updateBio(bio) } } },
-        onEquipBorder = { id -> scope.launch { saveOnServer(snackbarHostState) { CoinWallet.equip(id) } } },
+        onSaveBio = viewModel::saveBio,
+        onEquipBorder = viewModel::equipBorder,
         onOpenStore = { storeOpen = true },
         dailyGoalMinutes = progress?.dailyGoalMinutes,
         loadError = if (loaded) null else state.loadError,
@@ -210,16 +209,6 @@ fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, onAccountDe
         modifier = modifier,
     )
     if (storeOpen) BorderStoreDialog(onDismiss = { storeOpen = false }) { AvatarFace(photo, progress?.userName ?: SessionStore.userName, MaterialTheme.typography.titleSmall) }
-}
-
-/** Runs a wallet change on the server; its error (e.g. "Biodata maksimal 120 karakter") shows in the snackbar. */
-private suspend fun saveOnServer(snackbar: SnackbarHostState, change: suspend () -> Unit) {
-    try {
-        change()
-    } catch (e: org.ambatujudge.legaloo.data.remote.ApiException) {
-        snackbar.currentSnackbarData?.dismiss()
-        snackbar.showSnackbar(e.detail)
-    }
 }
 
 /** The Profil screen without its ViewModel, so previews and tests can show it with any data. Null numbers show as "-". */
@@ -390,7 +379,7 @@ fun ProfileContent(
             title = { Text("Keluar dari akun?") },
             text = {
                 Text(
-                    if (pendingResults > 0) "Ada $pendingResults hasil belajar yang belum terkirim. Kami coba kirim dulu; kalau kamu sedang offline, hasil itu akan hilang.\n\nKamu perlu masuk lagi untuk melanjutkan belajar."
+                    if (pendingResults > 0) "Ada $pendingResults data yang belum terkirim. Kami coba kirim dulu; kalau kamu sedang offline, data itu tetap tersimpan di HP ini dan terkirim otomatis saat kamu masuk lagi dengan akun ini.\n\nKamu perlu masuk lagi untuk melanjutkan belajar."
                     else "Kamu perlu masuk lagi untuk melanjutkan belajar.",
                 )
             },
