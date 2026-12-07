@@ -1,5 +1,6 @@
 package org.ambatujudge.legaloo.ui.screens
 
+import org.ambatujudge.legaloo.ui.components.SyncStatusChip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +29,7 @@ import org.ambatujudge.legaloo.viewmodel.CourseViewModel
 fun CourseListScreen(viewModel: CourseViewModel, onCourseClick: (Int) -> Unit, modifier: Modifier = Modifier) {
     val courses by viewModel.courses.collectAsState()
     val error by viewModel.error.collectAsState()
+    val syncStatus by viewModel.syncStatus.collectAsState()
     LaunchedEffect(Unit) { viewModel.refresh() }
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 28.dp)) {
         Spacer(Modifier.height(16.dp))
@@ -36,7 +38,9 @@ fun CourseListScreen(viewModel: CourseViewModel, onCourseClick: (Int) -> Unit, m
         if (educationLevel != null) {
             Text("Materi jenjang ${educationLevel.name}", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(8.dp))
+        SyncStatusChip(syncStatus)
+        Spacer(Modifier.height(16.dp))
         if (courses.isEmpty()) LoadStatus(error = error, onRetry = viewModel::refresh)
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             items(courses, key = { it.id }) { course ->

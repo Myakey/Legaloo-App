@@ -106,6 +106,8 @@ data class UserProgress(
 
 @Serializable data class RegisterRequest(val name: String, val email: String, val password: String, val educationLevel: EducationLevel)
 @Serializable data class LoginRequest(val email: String, val password: String)
+/** `DELETE /me` body: the account's password, checked again before deleting. */
+@Serializable data class DeleteAccountRequest(val password: String)
 /** [educationLevel] is null for accounts made before jenjang existed; they must pick one first. */
 @Serializable data class User(val id: String, val name: String, val email: String, val educationLevel: EducationLevel? = null)
 @Serializable data class AuthResponse(val token: String, val user: User)

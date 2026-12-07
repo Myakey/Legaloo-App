@@ -47,6 +47,8 @@
         </receiver>
     </application>
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Online/offline for the sync status chip (normal permission, no prompt). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Study reminder: exact alarm when the user allows it (falls back to inexact), and re-arm after restart. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />

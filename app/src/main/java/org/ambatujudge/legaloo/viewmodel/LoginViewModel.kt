@@ -17,12 +17,16 @@ data class LoginUiState(
     val passwordError: String? = null,
     val formError: String? = null,
     val isLoading: Boolean = false,
-    val loggedInName: String? = null
+    val loggedInName: String? = null,
+    /** A one-off snackbar, e.g. "Akun kamu sudah dihapus"; cleared with [LoginViewModel.onNoticeShown]. */
+    val notice: String? = null,
 )
 
 class LoginViewModel : ViewModel() {
-    private val _state = MutableStateFlow(LoginUiState())
+    private val _state = MutableStateFlow(LoginUiState(notice = AuthRepository.takeLoginNotice()))
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
+
+    fun onNoticeShown() = _state.update { it.copy(notice = null) }
 
     fun onEmailChange(value: String) = _state.update { it.copy(email = value, emailError = AuthValidator.email(value), formError = null) }
     fun onPasswordChange(value: String) = _state.update { it.copy(password = value, passwordError = AuthValidator.password(value), formError = null) }

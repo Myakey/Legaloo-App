@@ -1,9 +1,23 @@
 package org.ambatujudge.legaloo.data
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import org.ambatujudge.legaloo.data.remote.ApiClient
@@ -26,8 +40,11 @@ const val JUDGE_REASONING_MAX = 500
 
 /**
  * Courses and progress for the logged-in user, shared by every screen.
- * The server computes level states, so they are refreshed on screen entry. Offline, the last server copy
- * (Room) plus the results waiting in the sync queue are shown instead, and lessons come from the `/content` bundle.
+ *
+ * Room is the single source of truth: [courses], [progress] and [pendingCount] are read from Room and emit again
+ * whenever it changes. The network only writes into Room (the refresh functions, answers to plays, `/sync`), so the
+ * screens look the same online and offline. The course map is the last server copy with the results still waiting in
+ * the sync queue laid over it ([mergeOffline]). Lessons played offline come from the `/content` bundle.
  * All suspend functions throw [org.ambatujudge.legaloo.data.remote.ApiException] on failure.
  */
 object LegalooRepository {
@@ -44,11 +61,52 @@ object LegalooRepository {
     @Volatile private var bundle: ContentBundle? = null
     @Volatile private var contentChecked = false
 
-    private val _courses = MutableStateFlow<List<Course>>(emptyList())
-    val courses: StateFlow<List<Course>> = _courses.asStateFlow()
+    /** Lives as long as the app: keeps the Room observers below running for every screen. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private val _progress = MutableStateFlow<UserProgress?>(null)
-    val progress: StateFlow<UserProgress?> = _progress.asStateFlow()
+    /** Read-modify-write of the stored course list (a play's answer replaces one course in it). */
+    private val coursesLock = Mutex()
+
+    /** One `/sync` at a time (the worker and Home can both start one), so no event is sent twice at once. */
+    private val syncLock = Mutex()
+
+    private val _syncing = MutableStateFlow(false)
+    /** True while the queue is being sent, for the sync status chip. */
+    val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
+
+    /** The progress last written to Room, for code that needs it before [progress] emits it. */
+    @Volatile private var latestProgress: UserProgress? = null
+
+    /** A Room query once Room is open; [empty] until then (and in unit tests, where it never opens). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun <T> fromRoom(empty: T, query: (LocalDao) -> Flow<T>): Flow<T> =
+        LocalStore.ready.flatMapLatest { store -> if (store == null) flowOf(empty) else query(store) }
+
+    /** A stored server response, decoded again only when its JSON changed. Unreadable copies count as none. */
+    private fun <T> stored(key: String, serializer: KSerializer<T>): Flow<T?> =
+        fromRoom<CacheEntity?>(null) { it.observeCache(key) }
+            .map { it?.json }
+            .distinctUntilChanged()
+            .map { text -> text?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() } }
+
+    /** The sync queue, oldest first. */
+    private val pendingEvents: StateFlow<List<PendingEventEntity>> =
+        fromRoom(emptyList<PendingEventEntity>()) { it.observePending() }
+            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** How many results are waiting for `POST /sync` (for the sync status and the logout warning). */
+    val pendingCount: StateFlow<Int> = pendingEvents.map { it.size }.distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, 0)
+
+    /** The course map: the last server copy in Room with the unsynced level results laid over it. */
+    val courses: StateFlow<List<Course>> =
+        combine(stored(KEY_COURSES, coursesSerializer), pendingEvents.map { it.toPendingLevels() }.distinctUntilChanged()) { list, pending ->
+            mergeOffline(list.orEmpty(), pending)
+        }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** Streak, daily target, stars and tokens: the last server copy in Room, null when there is none yet. */
+    val progress: StateFlow<UserProgress?> = stored(KEY_PROGRESS, UserProgress.serializer())
+        .flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, null)
 
     private val _lastExamResult = MutableStateFlow<ExamResult?>(null)
     /** The latest graded exam, for the exam result screen. */
@@ -62,27 +120,26 @@ object LegalooRepository {
     var lastExamCoins: CoinReward? = null
         private set
 
-    /** `GET /courses`; offline, the last copy plus unsynced results. Throws only when there is no copy either. */
+    /**
+     * `GET /courses` into Room ([courses] then shows it). Offline with a stored copy nothing happens: the map
+     * already shows that copy plus the unsynced results. Throws when offline without a copy, or on a server error.
+     */
     suspend fun refreshCourses() {
         try {
-            val list = ApiClient.get<List<Course>>("/courses")
-            dao?.saveCache(CacheEntity(KEY_COURSES, json.encodeToString(coursesSerializer, list), System.currentTimeMillis()))
-            publish(withPending(list))
+            saveCourses(ApiClient.get<List<Course>>("/courses"))
         } catch (e: ApiException) {
-            val cached = if (e.status == 0) cached(KEY_COURSES, coursesSerializer) else null
-            publish(withPending(cached ?: throw e))
+            if (e.status != 0 || cached(KEY_COURSES, coursesSerializer) == null) throw e
         }
     }
 
-    /** `GET /me/progress`; offline, the last copy. */
+    /** `GET /me/progress` into Room ([progress] then shows it). Offline, the stored copy stays. */
     suspend fun refreshProgress() {
         try {
             val p = ApiClient.get<UserProgress>("/me/progress")
             saveProgress(p)
-            _progress.value = p
             StudyLog.onProgress(p)
         } catch (e: ApiException) {
-            _progress.value = (if (e.status == 0) cached(KEY_PROGRESS, UserProgress.serializer()) else null) ?: throw e
+            if (e.status != 0 || cached(KEY_PROGRESS, UserProgress.serializer()) == null) throw e
         }
     }
 
@@ -100,9 +157,10 @@ object LegalooRepository {
     }
 
     /**
-     * Reports a finished level and updates the course map and home screen from the response.
-     * Without a connection the result is queued for `/sync` (same [CompleteRequest.clientId], so it can't count twice)
-     * and the map is updated locally; then null is returned and the caller shows [localStars].
+     * Reports a finished level and writes the server's answer (course and progress) into Room.
+     * Without a connection the result is queued for `/sync` (same [CompleteRequest.clientId], so it can't count twice);
+     * the queue is part of what [courses] shows, so the map updates by itself. Then null is returned and the caller
+     * shows [localStars].
      */
     suspend fun completeLevel(courseId: Int, levelId: Int, request: CompleteRequest, localStars: Int = 0): CompleteResponse? {
         val body = request.copy(minutesSpent = request.minutesSpent.coerceIn(0, 60))
@@ -121,7 +179,6 @@ object LegalooRepository {
                     courseId = courseId, levelId = levelId, stars = localStars, createdAt = System.currentTimeMillis(),
                 ),
             )
-            publish(withPending(_courses.value))
             onQueued?.invoke()
             null
         }
@@ -142,12 +199,24 @@ object LegalooRepository {
     }
 
     /**
-     * Sends the queue to `POST /sync`, oldest first, [SYNC_BATCH] at a time. Every answered event leaves the queue
-     * (APPLIED, DUPLICATE, REJECTED), and courses/progress are replaced by the server's. Returns how many are left.
+     * Sends the queue to `POST /sync`, oldest first, [SYNC_BATCH] at a time. Courses/progress in Room are replaced by
+     * the server's (which already include the applied events), then every answered event leaves the queue
+     * (APPLIED, DUPLICATE, REJECTED). Returns how many are left.
      * Throws [ApiException] when the server can't be reached (the worker retries later).
      */
     suspend fun syncPending(): Int {
         val store = dao ?: return 0
+        return syncLock.withLock {
+            _syncing.value = true
+            try {
+                sendQueue(store)
+            } finally {
+                _syncing.value = false
+            }
+        }
+    }
+
+    private suspend fun sendQueue(store: LocalDao): Int {
         while (true) {
             val batch = store.pending().take(SYNC_BATCH)
             if (batch.isEmpty()) return 0
@@ -157,18 +226,21 @@ object LegalooRepository {
             if (events.isEmpty()) continue
             val response = ApiClient.post<SyncRequest, SyncResponse>("/sync", SyncRequest(events))
             val done = answeredIds(response.results)
+            // The server's copy first, then the events leave the queue: the map never shows a level going back.
+            saveCourses(response.courses)
+            saveProgress(response.progress)
+            StudyLog.onProgress(response.progress)
             store.remove(done)
             // The server's balance replaces the coins previewed offline (no second animation).
             CoinWallet.onServerCoins(null, null, response.coinsBalance, CoinRules.weeklyStreak(response.progress.streakCount), animate = false)
-            store.saveCache(CacheEntity(KEY_COURSES, json.encodeToString(coursesSerializer, response.courses), System.currentTimeMillis()))
-            saveProgress(response.progress)
-            publish(withPending(response.courses))
-            _progress.value = response.progress
             if (done.isEmpty()) return store.pendingCount() // nothing moved: stop instead of looping
         }
     }
 
-    suspend fun pendingCount(): Int = dao?.pendingCount() ?: 0
+    /** The unsynced level results, for the offline map. */
+    private fun List<PendingEventEntity>.toPendingLevels(): List<PendingLevel> =
+        filter { it.type == SyncEvent.LEVEL_COMPLETE && it.courseId != null && it.levelId != null }
+            .map { PendingLevel(it.courseId!!, it.levelId!!, it.stars) }
 
     /** `GET /content` once per session (app start, login): a 304 keeps the stored bundle. Pictures are prefetched. */
     suspend fun refreshContentIfNeeded() {
@@ -202,14 +274,6 @@ object LegalooRepository {
         return runCatching { json.decodeFromString(ContentBundle.serializer(), stored.json) }.getOrNull()?.also { bundle = it }
     }
 
-    /** The server copy with the unsynced level results laid over it. */
-    private suspend fun withPending(courses: List<Course>): List<Course> {
-        val pending = dao?.pending().orEmpty()
-            .filter { it.type == SyncEvent.LEVEL_COMPLETE && it.courseId != null && it.levelId != null }
-            .map { PendingLevel(it.courseId!!, it.levelId!!, it.stars) }
-        return mergeOffline(courses, pending)
-    }
-
     /**
      * Called on login/register before anything is shown. If the stored data belongs to another account it is wiped
      * first (and awaited), so nobody sees or syncs someone else's results. The same account keeps its queue.
@@ -221,22 +285,48 @@ object LegalooRepository {
         store.saveCache(CacheEntity(KEY_OWNER, userId, System.currentTimeMillis()))
     }
 
-    /** Explicit logout: removes everything stored on the device for this account, queue included (awaited). */
+    /**
+     * Explicit logout or account deletion: removes everything stored in Room for this account (sync queue, cached
+     * courses/progress, the `/content` bundle), awaited, and forgets what is in memory.
+     */
     suspend fun wipeLocal() {
         dao?.let { wipe(it) }
+        clear()
+    }
+
+    /** The jenjang changed: the course list and the bundle belonged to the old one. */
+    suspend fun forgetCourses() {
+        dao?.removeCache(KEY_COURSES)
+        dao?.clearBundle()
+        clear()
     }
 
     private suspend fun wipe(store: LocalDao) {
         store.clearQueue()
         store.clearCache()
         store.clearBundle()
+        latestProgress = null
     }
 
     private suspend fun <T> cached(key: String, serializer: KSerializer<T>): T? =
         dao?.cache(key)?.let { runCatching { json.decodeFromString(serializer, it.json) }.getOrNull() }
 
+    private suspend fun saveCourses(list: List<Course>) = coursesLock.withLock { writeCourses(list) }
+
+    /** Call while holding [coursesLock]. */
+    private suspend fun writeCourses(list: List<Course>) {
+        dao?.saveCache(CacheEntity(KEY_COURSES, json.encodeToString(coursesSerializer, list), System.currentTimeMillis()))
+    }
+
     private suspend fun saveProgress(p: UserProgress) {
+        latestProgress = p
         dao?.saveCache(CacheEntity(KEY_PROGRESS, json.encodeToString(UserProgress.serializer(), p), System.currentTimeMillis()))
+    }
+
+    /** Changes the stored progress (e.g. the token count from a Judge answer). Nothing stored: nothing to change. */
+    private suspend fun updateProgress(change: (UserProgress) -> UserProgress) {
+        val current = cached(KEY_PROGRESS, UserProgress.serializer()) ?: return
+        saveProgress(change(current))
     }
 
     /**
@@ -277,7 +367,7 @@ object LegalooRepository {
     suspend fun answerJudge(caseId: Int, request: JudgeAnswerRequest): JudgeAnswerResponse {
         val body = request.copy(reasoning = request.reasoning?.trim()?.take(JUDGE_REASONING_MAX))
         val result = ApiClient.postSlow<JudgeAnswerRequest, JudgeAnswerResponse>("/judge/$caseId/answer", body)
-        _progress.update { it?.copy(tokensLeft = result.tokensLeft, tokensMax = result.tokensMax) }
+        updateProgress { it.copy(tokensLeft = result.tokensLeft, tokensMax = result.tokensMax) }
         try {
             refreshProgress()
             refreshCourses()
@@ -301,22 +391,21 @@ object LegalooRepository {
     }
 
     /** Token Hakim ran out: show 0 right away, before the next progress refresh. */
-    fun markNoTokens() = _progress.update { it?.copy(tokensLeft = 0) }
+    suspend fun markNoTokens() = updateProgress { it.copy(tokensLeft = 0) }
 
-    private fun applyUpdate(course: Course, progress: UserProgress) {
-        val list = _courses.value
-        publish(if (list.none { it.id == course.id }) list + course else list.map { if (it.id == course.id) course else it })
-        _progress.value = progress
+    /** A play's answer: its course replaces the stored one (or is added), and its progress is stored. */
+    private suspend fun applyUpdate(course: Course, progress: UserProgress) {
+        coursesLock.withLock {
+            val list = cached(KEY_COURSES, coursesSerializer).orEmpty()
+            writeCourses(if (list.none { it.id == course.id }) list + course else list.map { if (it.id == course.id) course else it })
+        }
+        saveProgress(progress)
         StudyLog.onProgress(progress)
-    }
-
-    private fun publish(list: List<Course>) {
-        _courses.value = list
     }
 
     /** Best stars of a level on the current map, 0 if unknown. */
     fun knownBestStars(courseId: Int, levelId: Int): Int =
-        _courses.value.firstOrNull { it.id == courseId }?.levels?.firstOrNull { it.id == levelId }?.stars ?: 0
+        courses.value.firstOrNull { it.id == courseId }?.levels?.firstOrNull { it.id == levelId }?.stars ?: 0
 
     /**
      * The coins the server paid in an answer: the wallet takes its balance and the coin animation plays.
@@ -324,27 +413,30 @@ object LegalooRepository {
      */
     fun serverCoins(earned: Int?, multiplier: Double?, balance: Int?): CoinReward? {
         StudyLog.markStudiedToday()
-        return CoinWallet.onServerCoins(earned, multiplier, balance, CoinRules.weeklyStreak(_progress.value?.streakCount ?: 0))
+        return CoinWallet.onServerCoins(earned, multiplier, balance, CoinRules.weeklyStreak(currentStreak()))
     }
 
     /** Offline: previews the coins for a queued star result until `/sync` sends the real balance. */
     fun previewCoins(previousBest: Int, newBest: Int): CoinReward? {
         StudyLog.markStudiedToday()
-        return CoinWallet.preview(previousBest, newBest, _progress.value?.streakCount ?: 0)
+        return CoinWallet.preview(previousBest, newBest, currentStreak())
     }
 
+    /** Room emits a write a moment later, so the progress just written wins over [progress]. */
+    private fun currentStreak(): Int = (latestProgress ?: progress.value)?.streakCount ?: 0
+
     /**
-     * Forgets what is in memory (login, token expiry, jenjang change). The Room data (bundle, last copies and the
-     * sync queue) stays, so results played offline survive logging in again; [onAccountLogin] wipes it when a
-     * different account logs in, and [wipeLocal] on an explicit logout.
+     * Forgets what is in memory (login, token expiry). The Room data (bundle, last copies and the sync queue) stays,
+     * so the same account sees its map at once and results played offline survive logging in again;
+     * [onAccountLogin] wipes it when a different account logs in, and [wipeLocal] on logout or account deletion.
      */
     fun clear() {
         bundle = null
         contentChecked = false
-        _courses.value = emptyList()
-        _progress.value = null
+        latestProgress = null
         _lastExamResult.value = null
         lastExamQuestions = emptyList()
+        lastExamCoins = null
     }
 }
 

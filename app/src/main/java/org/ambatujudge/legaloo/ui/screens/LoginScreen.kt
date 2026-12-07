@@ -43,6 +43,11 @@ fun LoginScreen(viewModel: LoginViewModel, onLoggedIn: (String) -> Unit, onRegis
     val scope = rememberCoroutineScope()
     val submit = { focusManager.clearFocus(); viewModel.submit() }
     LaunchedEffect(state.loggedInName) { state.loggedInName?.let(onLoggedIn) }
+    LaunchedEffect(state.notice) {
+        val notice = state.notice ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(notice)
+        viewModel.onNoticeShown()
+    }
     Box(modifier.fillMaxSize()) {
         AuthLayout(bottom = {
             LegalooButton(text = "MASUK", onClick = submit, fontSize = 17.sp, loading = state.isLoading)

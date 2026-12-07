@@ -34,6 +34,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import org.ambatujudge.legaloo.data.SessionStore
 import org.ambatujudge.legaloo.data.LegalooRepository
 import org.ambatujudge.legaloo.data.SyncWorker
+import org.ambatujudge.legaloo.data.Connectivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import org.ambatujudge.legaloo.data.local.LocalStore
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -60,6 +65,14 @@ class MainActivity : ComponentActivity() {
         LegalooRepository.imagePrefetcher = { urls -> urls.forEach { app.imageLoader.enqueue(ImageRequest.Builder(app).data(it).build()) } }
         LegalooRepository.onQueued = { SyncWorker.schedule(app) }
         if (SessionStore.isLoggedIn) SyncWorker.schedule(app)
+        // Connection state for the sync status chip. Back online with results waiting: make sure a sync is scheduled
+        // (WorkManager already waits for a network; this also covers a run that stopped without retrying).
+        Connectivity.init(app)
+        lifecycleScope.launch {
+            combine(Connectivity.online, LegalooRepository.pendingCount) { online, pending -> online && pending > 0 }
+                .distinctUntilChanged()
+                .collect { shouldSync -> if (shouldSync && SessionStore.isLoggedIn) SyncWorker.schedule(app) }
+        }
         enableEdgeToEdge()
         setContent {
             val mode by ThemeStore.mode.collectAsState()

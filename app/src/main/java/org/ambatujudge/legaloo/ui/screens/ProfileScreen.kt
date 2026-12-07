@@ -99,22 +99,32 @@ import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import org.ambatujudge.legaloo.data.AuthRepository
-import org.ambatujudge.legaloo.data.LegalooRepository
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import org.ambatujudge.legaloo.ui.components.LegalooButton
 import org.ambatujudge.legaloo.ui.components.LegalooCard
+import org.ambatujudge.legaloo.ui.components.LegalooTextField
 import org.ambatujudge.legaloo.ui.theme.LegalooTheme
+import org.ambatujudge.legaloo.viewmodel.DeleteAccountUiState
 import org.ambatujudge.legaloo.viewmodel.ProfileViewModel
+import org.ambatujudge.legaloo.viewmodel.SignOut
 import org.ambatujudge.legaloo.viewmodel.initialsOf
 
 @Composable
-fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, modifier: Modifier = Modifier) {
+fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, onAccountDeleted: () -> Unit, modifier: Modifier = Modifier) {
     val progress by viewModel.progress.collectAsState()
     val courses by viewModel.courses.collectAsState()
     val state by viewModel.state.collectAsState()
+    // Results played offline and not sent yet: logging out tries to send them, and the dialog warns they may be lost.
+    val pending by viewModel.pendingCount.collectAsState()
     val email = remember { SessionStore.userEmail }
     val educationLevel = remember { SessionStore.educationLevel }
     val photo = remember(state.photo) { state.photo?.asImageBitmap() }
@@ -122,10 +132,7 @@ fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, modifier: M
     val themeMode by ThemeStore.mode.collectAsState()
     var storeOpen by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
-    var loggingOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    // Results played offline and not sent yet: logging out tries to send them, and the dialog warns they may be lost.
-    val pending by produceState(0) { value = LegalooRepository.pendingCount() }
 
     // TakePicture needs no CAMERA permission as long as the manifest doesn't declare it.
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture(), viewModel::onCameraResult)
@@ -139,6 +146,15 @@ fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, modifier: M
         snackbarHostState.currentSnackbarData?.dismiss()
         snackbarHostState.showSnackbar(message)
         viewModel.onMessageShown()
+    }
+
+    // The session ended on this screen: logout goes to Welcome, a deleted account to the login screen.
+    LaunchedEffect(state.signedOut) {
+        when (state.signedOut) {
+            SignOut.LOGGED_OUT -> onLogout()
+            SignOut.ACCOUNT_DELETED -> onAccountDeleted()
+            null -> Unit
+        }
     }
 
     val loaded = progress != null && courses.isNotEmpty()
@@ -182,14 +198,14 @@ fun ProfileScreen(viewModel: ProfileViewModel, onLogout: () -> Unit, modifier: M
         onThemeChange = ThemeStore::setMode,
         educationLevel = educationLevel,
         pendingResults = pending,
-        loggingOut = loggingOut,
+        loggingOut = state.loggingOut,
         // Sends waiting offline results first, then removes this account's data (see AuthRepository.logout).
-        onLogout = {
-            if (!loggingOut) {
-                loggingOut = true
-                scope.launch { AuthRepository.logout(); onLogout() }
-            }
-        },
+        onLogout = viewModel::logout,
+        deleteAccount = state.deleteAccount,
+        onDeleteAccountClick = viewModel::openDeleteAccount,
+        onDeletePasswordChange = viewModel::onDeletePasswordChange,
+        onConfirmDeleteAccount = viewModel::deleteAccount,
+        onDismissDeleteAccount = viewModel::closeDeleteAccount,
         snackbarHostState = snackbarHostState,
         modifier = modifier,
     )
@@ -243,6 +259,12 @@ fun ProfileContent(
     /** The app's color theme, chosen in the TAMPILAN card. */
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     onThemeChange: (ThemeMode) -> Unit = {},
+    /** The "Hapus Akun" dialog; shown while [DeleteAccountUiState.open]. */
+    deleteAccount: DeleteAccountUiState = DeleteAccountUiState(),
+    onDeleteAccountClick: () -> Unit = {},
+    onDeletePasswordChange: (String) -> Unit = {},
+    onConfirmDeleteAccount: () -> Unit = {},
+    onDismissDeleteAccount: () -> Unit = {},
 ) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     var choosingBorder by rememberSaveable { mutableStateOf(false) }
@@ -316,6 +338,16 @@ fun ProfileContent(
                 borderColor = colors.outline,
                 fontSize = 17.sp,
             )
+            Spacer(Modifier.height(12.dp))
+            // Google Play requires deleting the account from inside the app.
+            LegalooButton(
+                text = "HAPUS AKUN",
+                onClick = onDeleteAccountClick,
+                containerColor = colors.error,
+                edgeColor = lerp(colors.error, Color.Black, 0.3f),
+                contentColor = colors.onError,
+                fontSize = 17.sp,
+            )
             Spacer(Modifier.height(24.dp))
         }
         SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter).padding(16.dp)) { data ->
@@ -370,6 +402,72 @@ fun ProfileContent(
             dismissButton = { TextButton(onClick = { confirming = false }) { Text("Batal") } },
         )
     }
+
+    if (deleteAccount.open) {
+        DeleteAccountDialog(
+            state = deleteAccount,
+            onPasswordChange = onDeletePasswordChange,
+            onConfirm = onConfirmDeleteAccount,
+            onDismiss = onDismissDeleteAccount,
+        )
+    }
+}
+
+/** Says plainly what is lost, and asks for the password again before `DELETE /me`. */
+@Composable
+private fun DeleteAccountDialog(state: DeleteAccountUiState, onPasswordChange: (String) -> Unit, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = { if (!state.isDeleting) onDismiss() },
+        icon = { Icon(Icons.Outlined.DeleteForever, contentDescription = null, tint = colors.error) },
+        title = { Text("Hapus akun?") },
+        text = {
+            Column {
+                Text(
+                    "Semua progres, bintang, koin, dan bingkaimu akan dihapus permanen dan tidak bisa dikembalikan.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(16.dp))
+                LegalooTextField(
+                    label = "Kata sandi",
+                    value = state.password,
+                    onValueChange = onPasswordChange,
+                    placeholder = "Kata sandi akunmu",
+                    error = state.passwordError,
+                    isPassword = true,
+                    enabled = !state.isDeleting,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (state.canSubmit) onConfirm() }),
+                )
+                if (state.formError != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(state.formError, style = MaterialTheme.typography.bodyMedium, color = colors.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = state.canSubmit,
+                // Disabled (no password yet, or deleting) stays red, only paler, so the spinner stays visible.
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.error,
+                    contentColor = colors.onError,
+                    disabledContainerColor = colors.error.copy(alpha = 0.45f),
+                    disabledContentColor = colors.onError,
+                ),
+            ) {
+                if (state.isDeleting) {
+                    CircularProgressIndicator(color = colors.onError, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Menghapus…")
+                } else {
+                    Text("Hapus Akun")
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !state.isDeleting) { Text("Batal") } },
+    )
 }
 
 @Composable

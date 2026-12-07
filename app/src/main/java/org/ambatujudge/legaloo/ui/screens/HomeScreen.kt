@@ -1,5 +1,6 @@
 package org.ambatujudge.legaloo.ui.screens
 
+import org.ambatujudge.legaloo.ui.components.SyncStatusChip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -63,6 +64,7 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
     val loaded by viewModel.progress.collectAsState()
     val courses by viewModel.courses.collectAsState()
     val error by viewModel.error.collectAsState()
+    val syncStatus by viewModel.syncStatus.collectAsState()
     LaunchedEffect(Unit) { viewModel.refresh() }
     val progress = loaded ?: return LoadStatus(error = error, onRetry = viewModel::refresh, modifier = modifier.background(MaterialTheme.colorScheme.background))
     val currentCourse = courses.firstOrNull { it.id == progress.currentCourseId }
@@ -88,7 +90,9 @@ fun HomeScreen(viewModel: HomeViewModel, onContinueClick: (Int) -> Unit, onRemin
                 Text("${progress.streakCount} hari", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(6.dp))
+        SyncStatusChip(syncStatus)
+        Spacer(Modifier.height(14.dp))
         LegalooCard(modifier = Modifier.enterUp(0)) {
             Text("TARGET HARI INI", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(10.dp))

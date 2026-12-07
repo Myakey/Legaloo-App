@@ -10,6 +10,10 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** The `/content` bundle as received (one row). [etag] is sent back as `If-None-Match`. */
 @Entity(tableName = "content_bundle")
@@ -52,6 +56,13 @@ interface LocalDao {
     @Query("SELECT * FROM cache WHERE `key` = :key")
     suspend fun cache(key: String): CacheEntity?
 
+    /** The same row, emitted again whenever it changes. The screens read courses and progress through this. */
+    @Query("SELECT * FROM cache WHERE `key` = :key")
+    fun observeCache(key: String): Flow<CacheEntity?>
+
+    @Query("DELETE FROM cache WHERE `key` = :key")
+    suspend fun removeCache(key: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveCache(entry: CacheEntity)
 
@@ -61,6 +72,10 @@ interface LocalDao {
     /** Oldest first, by when it was played (the server applies them in that order too). */
     @Query("SELECT * FROM pending_event ORDER BY playedAt, createdAt")
     suspend fun pending(): List<PendingEventEntity>
+
+    /** The queue, emitted again whenever an event is added or sent. Drives the offline map and the sync status. */
+    @Query("SELECT * FROM pending_event ORDER BY playedAt, createdAt")
+    fun observePending(): Flow<List<PendingEventEntity>>
 
     @Query("SELECT COUNT(*) FROM pending_event")
     suspend fun pendingCount(): Int
@@ -88,6 +103,10 @@ object LocalStore {
     @Volatile var dao: LocalDao? = null
         private set
 
+    private val _ready = MutableStateFlow<LocalDao?>(null)
+    /** [dao] as a flow, so the repository can start observing Room as soon as it is opened. */
+    val ready: StateFlow<LocalDao?> = _ready.asStateFlow()
+
     fun init(context: Context) {
         if (dao != null) return
         synchronized(this) {
@@ -96,6 +115,7 @@ object LocalStore {
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .dao()
+                _ready.value = dao
             }
         }
     }

@@ -53,9 +53,12 @@ fun AppNavGraph(navController: NavHostController, courseViewModel: CourseViewMod
         }
         composable(Routes.CHAT) { ChatScreen(viewModel = viewModel()) }
         composable(Routes.PROFILE) {
-            ProfileScreen(viewModel = viewModel(), onLogout = {
-                navController.navigate(Routes.WELCOME) { popUpTo(navController.graph.id) { inclusive = true } }
-            })
+            ProfileScreen(
+                viewModel = viewModel(),
+                onLogout = { navController.navigate(Routes.WELCOME) { popUpTo(navController.graph.id) { inclusive = true } } },
+                // The login screen shows "Akun kamu sudah dihapus" (AuthRepository.takeLoginNotice).
+                onAccountDeleted = { navController.navigate(Routes.LOGIN) { popUpTo(navController.graph.id) { inclusive = true } } },
+            )
         }
         composable(Routes.COURSES) { CourseListScreen(viewModel = courseViewModel, onCourseClick = { id -> navController.navigate(Routes.courseContent(id)) }) }
         composable(route = Routes.COURSE_CONTENT, arguments = listOf(navArgument(Routes.COURSE_ID_ARG) { type = NavType.IntType })) { back ->

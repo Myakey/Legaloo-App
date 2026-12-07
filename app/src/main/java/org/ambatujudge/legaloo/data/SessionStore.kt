@@ -79,7 +79,10 @@ object SessionStore {
         return true
     }
 
-    /** Ends the session: forgets the token, the courses and progress in memory, the chat, and the profile photo. */
+    /**
+     * Ends the session: forgets the token, what the repository holds in memory, the chat, and the profile photo.
+     * Room keeps its data (wiped by logout or account deletion, or when another account logs in).
+     */
     fun clear() {
         prefs?.edit()?.clear()?.apply()
         LegalooRepository.clear()

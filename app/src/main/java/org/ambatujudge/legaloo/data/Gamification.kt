@@ -156,6 +156,13 @@ object CoinWallet {
 
     private fun key(): String = "wallet_" + (SessionStore.userEmail ?: "guest").lowercase()
 
+    /** The account was deleted: removes its stored copy (coins, borders, bio). Call before the session is cleared. */
+    fun forgetAccount() {
+        prefs?.edit()?.remove(key())?.apply()
+        legacyBio = null
+        _state.value = WalletState()
+    }
+
     /** Loads the logged-in account's stored copy (call after login/logout). */
     fun reload() {
         val stored = prefs?.getString(key(), null)
@@ -298,6 +305,11 @@ object StudyLog {
         val goalReached = progress.dailyGoalMinutes > 0 && progress.minutesStudied >= progress.dailyGoalMinutes
         val todayDone = progress.week.getOrNull(todayWib().dayOfWeek.value - 1)?.completed == true
         if (goalReached || todayDone) markStudiedToday()
+    }
+
+    /** The account was deleted: forgets its study days and streak. */
+    fun clear() {
+        appContext?.let { prefs(it).edit().clear().apply() }
     }
 
     fun studiedToday(context: Context): Boolean = prefs(context).getString(KEY_LAST_DAY, null) == todayWib().toString()

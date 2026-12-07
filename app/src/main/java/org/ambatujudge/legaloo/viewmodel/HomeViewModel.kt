@@ -12,12 +12,16 @@ import org.ambatujudge.legaloo.data.CoinWallet
 import org.ambatujudge.legaloo.data.Course
 import org.ambatujudge.legaloo.data.LegalooRepository
 import org.ambatujudge.legaloo.data.SessionStore
+import org.ambatujudge.legaloo.data.SyncMonitor
+import org.ambatujudge.legaloo.data.SyncStatus
 import org.ambatujudge.legaloo.data.UserProgress
 import org.ambatujudge.legaloo.data.remote.ApiException
 
 class HomeViewModel : ViewModel() {
     val progress: StateFlow<UserProgress?> = LegalooRepository.progress
     val courses: StateFlow<List<Course>> = LegalooRepository.courses
+    /** Synced / syncing / waiting / offline, for the chip under the greeting. */
+    val syncStatus: StateFlow<SyncStatus> = SyncMonitor.status
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()

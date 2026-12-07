@@ -9,10 +9,13 @@ import kotlinx.coroutines.launch
 import org.ambatujudge.legaloo.data.Course
 import org.ambatujudge.legaloo.data.LegalooRepository
 import org.ambatujudge.legaloo.data.SessionStore
+import org.ambatujudge.legaloo.data.SyncMonitor
+import org.ambatujudge.legaloo.data.SyncStatus
 import org.ambatujudge.legaloo.data.remote.ApiException
 
 class CourseViewModel : ViewModel() {
     val courses: StateFlow<List<Course>> = LegalooRepository.courses
+    val syncStatus: StateFlow<SyncStatus> = SyncMonitor.status
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()

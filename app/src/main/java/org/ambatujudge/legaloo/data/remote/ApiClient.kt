@@ -70,6 +70,11 @@ object ApiClient {
     suspend inline fun <reified B, reified T> put(path: String, body: B, auth: Boolean = true): T =
         decode(execute("PUT", path, json.encodeToString(body), auth))
 
+    /** DELETE with a JSON body (OkHttp allows one), e.g. `DELETE /me` with the password. A 204 has no body to read. */
+    suspend inline fun <reified B> delete(path: String, body: B) {
+        execute("DELETE", path, json.encodeToString(body), auth = true)
+    }
+
     /** A response the app can't read becomes an [ApiException], so screens show an error instead of crashing. */
     @PublishedApi
     internal inline fun <reified T> decode(text: String): T = try {
